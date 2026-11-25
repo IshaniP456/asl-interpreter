@@ -61,7 +61,7 @@ def download_instance(url, out_base):
         "-o", out_tmpl, url,
     ]
     try:
-        subprocess.run(cmd, check=True, timeout=180,
+        subprocess.run(cmd, check=True, timeout=45,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         return None

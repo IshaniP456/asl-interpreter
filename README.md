@@ -1,72 +1,106 @@
-# 🤟 ASL Interpreter
+# ASL Interpreter
 
-A web app that watches your webcam, recognises ASL hand shapes, shows the
-translation on the right, and can **speak it out loud**. You can also **teach
-it your own signs** — including custom name-signs — with one button.
+A web app that reads American Sign Language from a webcam, displays the
+translation, and can speak it aloud. Users can teach the app their own signs —
+including custom name-signs — with a single button.
 
-> **Honest scope:** real ASL is hand shape **+ motion + facial expression +
-> grammar**, which is an unsolved research problem. This app nails the part that
-> works reliably today: static **hand shapes** (the ASL alphabet / fingerspelling)
-> plus any custom sign you teach it. Motion-based signs are a future upgrade.
-
----
-
-## How it works (the donkey version)
-
-| Piece | Tool | What it does |
-|-------|------|--------------|
-| See the hand | **MediaPipe Hand Landmarker** (Google, runs in your browser) | Turns your hand into 21 dots (x/y/z) |
-| Make it comparable | `lib/landmarks.js` | Slides + scales the dots so the same sign always looks the same |
-| Recognise it | `lib/classifier.js` (**KNN**) | Remembers taught signs and votes on the closest match |
-| Say it | **Web Speech API** (browser built-in) | Reads the translation aloud, free |
-| Remember signs | **Node + Express** (`server/`) | Stores custom signs in `signs.json` |
-| The website | **React + Vite** (`client/`) | The two-panel UI |
-
-**Why teach-your-own instead of a giant pre-trained model?** KNN lets you add a
-new sign *instantly* (no retraining) — which is exactly what custom name-signs
-need. A name is just another label you taught it.
+> **Scope.** Full ASL combines hand shape, motion, facial expression, and
+> grammar, which remains an open research problem. This app covers the parts
+> that work reliably today: static **hand shapes** (the ASL alphabet /
+> fingerspelling), custom taught signs, and **motion signs** taught by example
+> and matched with Dynamic Time Warping. It does not interpret facial grammar
+> or continuous, unsegmented signing.
 
 ---
 
-## Run it (two terminals)
+## How it works
 
-**1. Backend** (the sign filing cabinet):
+| Piece | Tool | Role |
+|-------|------|------|
+| Hand detection | MediaPipe Hand Landmarker (Google, in-browser) | Converts each frame into 21 hand landmarks (x/y/z) |
+| Normalization | `lib/landmarks.js` | Translates + scales landmarks so the same shape looks the same regardless of position or hand size |
+| Static recognition | `lib/classifier.js` (KNN) | Matches a single-frame landmark "fingerprint" against taught examples |
+| Motion recognition | `lib/sequence.js` + `lib/motionClassifier.js` (DTW) | Matches a sequence of frames against taught motion examples, tolerant of speed differences |
+| Speech | Web Speech API (browser built-in) | Reads the translation aloud |
+| Storage | Node + Express (`server/`) | Persists taught signs to `signs.json` and `motion-signs.json` |
+| UI | React + Vite (`client/`) | Two-panel interface: video left, translation right |
+
+A key design choice is **teaching by example** rather than relying on a large
+pre-trained model. Both the KNN (static) and DTW (motion) classifiers let a new
+sign be added instantly with no retraining, which is what custom name-signs
+require — a name is just another label.
+
+---
+
+## Running locally (two terminals)
+
+**Backend** (sign storage):
 ```bash
 cd server
 npm install
-npm start          # -> http://localhost:3001
+npm start          # http://localhost:3001
 ```
 
-**2. Frontend** (the website):
+**Frontend** (web app):
 ```bash
 cd client
 npm install
-npm run dev        # -> http://localhost:5173
+npm run dev        # http://localhost:5173
 ```
 
-Open **http://localhost:5173**, allow camera access, and go.
-> The frontend works even if the backend is off (it falls back to browser
-> localStorage) — but run both so your signs persist properly.
+Open http://localhost:5173 and allow camera access.
+
+> The frontend also works with the backend off (it falls back to browser
+> localStorage), but running both lets taught signs persist properly.
 
 ---
 
-## How to use it
+## Usage
 
-1. Click **“＋ Add sign / name”**.
-2. Type a label (a letter like `A`, a word like `hello`, or a name like `Ishani`).
-3. Hold the hand shape and hit **● Record** — it grabs ~2s of samples.
-4. Repeat for each sign you want. (For fingerspelling, teach `A`–`Z`.)
-5. Now just sign — hold a shape steady for ~0.4s and it “types” into the
-   translation. Toggle **Auto-speak** to hear it live, or hit **🔊 Speak**.
+**Static signs (hand shapes).** Click `＋ Add sign / name`, type a label (a
+letter such as `A`, a word such as `hello`, or a name such as `John`), hold the
+hand shape, and record about two seconds of samples. To sign, hold a shape
+steady for roughly half a second and it is added to the translation.
+
+**Motion signs.** Click `🌀 Motion sign`, type a label, press record, perform the
+full movement, then stop. Record the same motion a few times for better
+accuracy. While signing, holding still types a letter and moving types a motion
+word — the app detects movement to tell them apart.
+
+**Train from a video clip.** Click `🎞 From video`, choose a short clip showing
+one sign, and the app scans it frame by frame to extract samples. Best for the
+alphabet and still hand shapes.
+
+**Editing.** In `＋ Add sign / name`, each taught sign has an edit control to
+rename it (keeping the trained shape) or re-record it (keeping the name).
+
+**Output.** Toggle auto-speak to hear each committed word, or use the Speak
+button to read the whole translation.
+
+**Camera.** The video panel has a control to turn the camera off, which fully
+releases the webcam.
 
 ---
 
-## Tuning (in `client/src/App.jsx`)
+## Tuning
 
-- `CONFIDENCE_GATE` — how sure it must be before guessing (raise if jumpy).
-- `STABLE_FRAMES` — how long you hold a sign before it commits (raise to slow down).
+Static (`client/src/App.jsx`):
+- `CONFIDENCE_GATE` — how sure the classifier must be before it guesses.
+- `STABLE_FRAMES` — how long a shape is held before it commits.
+
+Motion segmentation (`client/src/App.jsx`):
+- `MOTION_START` — frame-to-frame movement that begins a gesture.
+- `QUIET_FRAMES` — consecutive still frames that end a gesture.
+- `MOTION_CONFIDENCE` — how close the DTW match must be to commit.
+
+Motion matching (`client/src/lib/motionClassifier.js`):
+- `SEQ_LEN` — fixed length every gesture is resampled to.
+- `MATCH_DISTANCE` — DTW distance threshold for a confident match.
+
+---
 
 ## Roadmap
-- [ ] Built-in ASL alphabet guide (reference images)
-- [ ] Pre-trained alphabet model so it works before you teach it
-- [ ] Motion/sequence signs (words with movement) via a few-frame model
+
+- [ ] Built-in ASL alphabet reference guide
+- [ ] Pre-seeded alphabet so recognition works before any training
+- [ ] Trained sequence model (e.g. on WLASL) for a large motion vocabulary

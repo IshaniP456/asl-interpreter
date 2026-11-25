@@ -6,6 +6,7 @@ client/dist/
 
 # runtime data (the signs people teach it)
 server/signs.json
+server/motion-signs.json
 
 # logs & os junk
 *.log

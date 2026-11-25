@@ -18,20 +18,21 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const DB_FILE = join(__dirname, "signs.json");
+const DB_FILE = join(__dirname, "signs.json");             // static signs
+const MOTION_FILE = join(__dirname, "motion-signs.json");  // motion signs
 const PORT = process.env.PORT || 3001;
 
-// --- tiny helpers to read/write the JSON "database" ------------------------
-async function loadDB() {
-  if (!existsSync(DB_FILE)) return { signs: [] };
+// --- tiny helpers to read/write a JSON "database" file ---------------------
+async function loadDB(file = DB_FILE) {
+  if (!existsSync(file)) return { signs: [] };
   try {
-    return JSON.parse(await readFile(DB_FILE, "utf8"));
+    return JSON.parse(await readFile(file, "utf8"));
   } catch {
     return { signs: [] };
   }
 }
-async function saveDB(db) {
-  await writeFile(DB_FILE, JSON.stringify(db, null, 2));
+async function saveDB(db, file = DB_FILE) {
+  await writeFile(file, JSON.stringify(db, null, 2));
 }
 
 const app = express();
@@ -97,6 +98,37 @@ app.delete("/api/signs/:label", async (req, res) => {
   const before = db.signs.length;
   db.signs = db.signs.filter((s) => s.label !== req.params.label);
   await saveDB(db);
+  res.json({ ok: true, removed: before - db.signs.length });
+});
+
+// ---------------------------------------------------------------------------
+// MOTION signs — same shape, but each sign stores `sequences` (flipbooks)
+// instead of `samples` (single poses).
+// ---------------------------------------------------------------------------
+
+app.get("/api/motion-signs", async (_req, res) => {
+  const db = await loadDB(MOTION_FILE);
+  res.json(db.signs);
+});
+
+app.post("/api/motion-signs", async (req, res) => {
+  const { label, sequences } = req.body || {};
+  if (!label || !Array.isArray(sequences) || sequences.length === 0) {
+    return res.status(400).json({ error: "need a label and at least one sequence" });
+  }
+  const db = await loadDB(MOTION_FILE);
+  const existing = db.signs.find((s) => s.label === label);
+  if (existing) existing.sequences.push(...sequences);
+  else db.signs.push({ label, sequences });
+  await saveDB(db, MOTION_FILE);
+  res.json({ ok: true, label });
+});
+
+app.delete("/api/motion-signs/:label", async (req, res) => {
+  const db = await loadDB(MOTION_FILE);
+  const before = db.signs.length;
+  db.signs = db.signs.filter((s) => s.label !== req.params.label);
+  await saveDB(db, MOTION_FILE);
   res.json({ ok: true, removed: before - db.signs.length });
 });
 

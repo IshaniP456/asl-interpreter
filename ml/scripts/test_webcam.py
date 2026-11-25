@@ -10,6 +10,8 @@ Keys:  q = quit   c = clear the rolling window
 Note: you'll be asked for camera permission the first time.
 """
 
+import sys
+import time
 from collections import deque
 
 import cv2
@@ -24,23 +26,57 @@ WINDOW = 48            # how many recent hand-frames to keep
 PREDICT_EVERY = 6      # re-predict every N processed frames
 
 
+def open_camera(preferred=None):
+    """Open a webcam that actually delivers frames.
+
+    macOS often lists an iPhone Continuity Camera as index 0 even when it's not
+    streaming, so we try several indices and warm each one up before accepting.
+    Pass an index on the command line to force one: `test_webcam.py 1`.
+    """
+    indices = [preferred] if preferred is not None else [0, 1, 2, 3]
+    for idx in indices:
+        cap = cv2.VideoCapture(idx, cv2.CAP_AVFOUNDATION)
+        if not cap.isOpened():
+            cap.release()
+            continue
+        for _ in range(40):                 # warm-up: up to ~4s for first frame
+            ok, _ = cap.read()
+            if ok:
+                print(f"Using camera index {idx}")
+                return cap
+            time.sleep(0.1)
+        cap.release()
+    return None
+
+
 def main():
     ensure_model()
     model, labels, dev = load_model()
     print(f"Loaded model. Known words: {labels}")
 
     landmarker = make_landmarker()
-    cap = cv2.VideoCapture(0)
-    if not cap.isOpened():
-        raise SystemExit("Could not open webcam.")
+    preferred = int(sys.argv[1]) if len(sys.argv) > 1 else None
+    cap = open_camera(preferred)
+    if cap is None:
+        raise SystemExit(
+            "No webcam delivered frames. Try: close Photo Booth/Zoom/FaceTime, "
+            "disconnect your iPhone, or force an index, e.g. `python scripts/test_webcam.py 1`."
+        )
 
     buf = deque(maxlen=WINDOW)
     guesses = []
     t = 0
+    fails = 0
     while True:
         ok, frame = cap.read()
         if not ok:
-            break
+            fails += 1
+            if fails > 60:
+                print("Camera stopped delivering frames.")
+                break
+            time.sleep(0.02)
+            continue
+        fails = 0
         frame = cv2.flip(frame, 1)  # mirror
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)

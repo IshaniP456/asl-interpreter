@@ -1,0 +1,12 @@
+# dependencies
+node_modules/
+
+# build output
+client/dist/
+
+# runtime data (the signs people teach it)
+server/signs.json
+
+# logs & os junk
+*.log
+.DS_Store

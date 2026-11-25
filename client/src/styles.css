@@ -45,6 +45,13 @@ header h1 { font-size: 1.6rem; margin: 0; }
   padding: 18px;
 }
 .panel h2 { margin-top: 0; }
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.panel-head h2 { margin: 0; }
 
 /* ---- camera ---- */
 .video-wrap {

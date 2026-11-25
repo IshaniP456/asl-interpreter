@@ -50,6 +50,39 @@ export async function addSign(label, samples) {
   }
 }
 
+// Edit a sign: rename and/or replace its samples.
+// payload: { newLabel?, samples? }
+export async function updateSign(label, payload) {
+  try {
+    const res = await fetch(`/api/signs/${encodeURIComponent(label)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error("bad status");
+    return await res.json();
+  } catch {
+    const signs = loadLocal();
+    const sign = signs.find((s) => s.label === label);
+    if (sign) {
+      if (Array.isArray(payload.samples) && payload.samples.length) {
+        sign.samples = payload.samples;
+      }
+      if (payload.newLabel && payload.newLabel !== label) {
+        const target = signs.find((s) => s.label === payload.newLabel);
+        if (target) {
+          target.samples.push(...sign.samples);
+          signs.splice(signs.indexOf(sign), 1);
+        } else {
+          sign.label = payload.newLabel;
+        }
+      }
+    }
+    saveLocal(signs);
+    return { ok: true, offline: true };
+  }
+}
+
 export async function deleteSign(label) {
   try {
     const res = await fetch(`/api/signs/${encodeURIComponent(label)}`, {

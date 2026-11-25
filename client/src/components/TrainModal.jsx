@@ -1,15 +1,12 @@
 // ---------------------------------------------------------------------------
-// The "+ Add sign" trainer popup.
+// The "+ Add sign" trainer popup — now with EDIT support.
 //
-// This is the magic behind custom NAMES and custom words. You:
-//   1. Type a label ("Ishani", "hello", "A"...).
-//   2. Hold the hand shape and hit Record.
-//   3. We grab ~40 fingerprints over ~2 seconds (lots of samples = sturdier
-//      recognition, since your hand wobbles a little).
-//   4. We save them to the bouncer's guest list + the backend.
+// Add mode:  type a label, hold the shape, Record ~2s of samples -> save.
+// Edit mode: click ✎ on a taught sign to either
+//              • Save name   -> rename it (keeps the trained shape), or
+//              • Re-record    -> replace its hand-shape samples.
 //
-// Names and ordinary words use the exact SAME mechanism — to the app, a name
-// is just another label you taught it.
+// Names and words share the exact same mechanism — a name is just a label.
 // ---------------------------------------------------------------------------
 
 import { useRef, useState } from "react";
@@ -17,40 +14,39 @@ import { useRef, useState } from "react";
 const SAMPLES_TO_COLLECT = 40;
 const MS_BETWEEN_SAMPLES = 50; // 40 * 50ms = ~2 seconds
 
-export default function TrainModal({ latestVecRef, onSave, onClose, knownLabels, onDelete }) {
+export default function TrainModal({
+  latestVecRef,
+  onSave,
+  onUpdate,
+  onDelete,
+  onClose,
+  knownLabels,
+}) {
   const [label, setLabel] = useState("");
+  const [editing, setEditing] = useState(null); // label being edited, or null
   const [recording, setRecording] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const intervalRef = useRef(null);
 
-  function startRecording() {
-    const clean = label.trim();
-    if (!clean) {
-      setError("Give it a name first (e.g. a letter, or a person’s name).");
-      return;
-    }
-    setError("");
+  // ---- shared recorder: collects ~2s of samples then calls onDone(samples) --
+  function recordSamples(onDone) {
     setRecording(true);
     setProgress(0);
     const collected = [];
-
     intervalRef.current = setInterval(() => {
       const vec = latestVecRef.current;
-      if (vec) collected.push([...vec]); // snapshot the current hand
-
+      if (vec) collected.push([...vec]);
       setProgress(collected.length);
-
       if (collected.length >= SAMPLES_TO_COLLECT) {
         clearInterval(intervalRef.current);
         setRecording(false);
+        setProgress(0);
         if (collected.length === 0) {
-          setError("No hand was visible — try again with your hand in frame.");
+          setError("No hand was visible — keep your hand in frame and retry.");
           return;
         }
-        onSave(clean, collected);
-        setLabel("");
-        setProgress(0);
+        onDone(collected);
       }
     }, MS_BETWEEN_SAMPLES);
   }
@@ -61,13 +57,54 @@ export default function TrainModal({ latestVecRef, onSave, onClose, knownLabels,
     setProgress(0);
   }
 
+  // ---- add mode ----
+  function handleRecordNew() {
+    const clean = label.trim();
+    if (!clean) return setError("Give it a name first (letter, word, or person’s name).");
+    setError("");
+    recordSamples((samples) => {
+      onSave(clean, samples);
+      setLabel("");
+    });
+  }
+
+  // ---- edit mode ----
+  function beginEdit(l) {
+    setEditing(l);
+    setLabel(l);
+    setError("");
+  }
+  function cancelEdit() {
+    setEditing(null);
+    setLabel("");
+    setError("");
+  }
+  function handleRenameOnly() {
+    const clean = label.trim();
+    if (!clean) return setError("Name can’t be empty.");
+    if (clean !== editing) onUpdate(editing, { newLabel: clean });
+    cancelEdit();
+  }
+  function handleReRecord() {
+    const clean = label.trim();
+    if (!clean) return setError("Name can’t be empty.");
+    setError("");
+    recordSamples((samples) => {
+      onUpdate(editing, { newLabel: clean, samples });
+      cancelEdit();
+    });
+  }
+
+  const inEdit = editing !== null;
+
   return (
     <div className="modal-backdrop" onClick={recording ? undefined : onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>➕ Teach a new sign</h2>
+        <h2>{inEdit ? `✎ Edit “${editing}”` : "➕ Teach a new sign"}</h2>
         <p className="hint">
-          Works for letters, words, or a person’s custom name-sign. Type the
-          label, hold the hand shape, then record.
+          {inEdit
+            ? "Change the name, or re-record the hand shape if the old one was shaky."
+            : "Works for letters, words, or a person’s custom name-sign."}
         </p>
 
         <input
@@ -91,20 +128,27 @@ export default function TrainModal({ latestVecRef, onSave, onClose, knownLabels,
             <p className="hint">Hold the shape steady… {progress}/{SAMPLES_TO_COLLECT}</p>
             <button className="danger" onClick={cancelRecording}>Cancel</button>
           </>
+        ) : inEdit ? (
+          <div className="modal-actions">
+            <button className="primary" onClick={handleRenameOnly}>💾 Save name</button>
+            <button onClick={handleReRecord}>● Re-record shape (2s)</button>
+            <button onClick={cancelEdit}>Cancel</button>
+          </div>
         ) : (
           <div className="modal-actions">
-            <button className="primary" onClick={startRecording}>● Record (2s)</button>
+            <button className="primary" onClick={handleRecordNew}>● Record (2s)</button>
             <button onClick={onClose}>Done</button>
           </div>
         )}
 
-        {knownLabels.length > 0 && (
+        {!recording && knownLabels.length > 0 && (
           <div className="known-list">
-            <h3>Already taught</h3>
+            <h3>Already taught — click ✎ to edit, × to forget</h3>
             <div className="vocab-chips">
               {knownLabels.map((l) => (
-                <span key={l} className="chip deletable">
+                <span key={l} className={`chip deletable ${editing === l ? "editing" : ""}`}>
                   {l}
+                  <button className="edit" title={`Edit ${l}`} onClick={() => beginEdit(l)}>✎</button>
                   <button title={`Forget ${l}`} onClick={() => onDelete(l)}>×</button>
                 </span>
               ))}

@@ -65,6 +65,32 @@ app.post("/api/signs", async (req, res) => {
   res.json({ ok: true, label, total: (existing?.samples.length ?? samples.length) });
 });
 
+// 2b. Edit a sign: rename it and/or replace its samples.
+//     Body: { newLabel?: "B", samples?: [[...],...] }
+app.put("/api/signs/:label", async (req, res) => {
+  const { newLabel, samples } = req.body || {};
+  const db = await loadDB();
+  const sign = db.signs.find((s) => s.label === req.params.label);
+  if (!sign) return res.status(404).json({ error: "no such sign" });
+
+  // Replace the hand-shape samples if new ones were recorded.
+  if (Array.isArray(samples) && samples.length) sign.samples = samples;
+
+  // Rename if asked. If the new name already exists, merge into it.
+  if (newLabel && newLabel !== sign.label) {
+    const target = db.signs.find((s) => s.label === newLabel);
+    if (target) {
+      target.samples.push(...sign.samples);
+      db.signs = db.signs.filter((s) => s !== sign);
+    } else {
+      sign.label = newLabel;
+    }
+  }
+
+  await saveDB(db);
+  res.json({ ok: true, label: newLabel || req.params.label });
+});
+
 // 3. Forget a sign.
 app.delete("/api/signs/:label", async (req, res) => {
   const db = await loadDB();

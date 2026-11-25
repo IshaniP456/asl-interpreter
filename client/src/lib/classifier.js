@@ -42,6 +42,17 @@ export class KNNClassifier {
     this.samples = this.samples.filter((s) => s.label !== label);
   }
 
+  // Rename a sign but keep its trained hand-shape samples.
+  renameLabel(oldLabel, newLabel) {
+    for (const s of this.samples) if (s.label === oldLabel) s.label = newLabel;
+  }
+
+  // Throw away a sign's old samples and give it fresh ones.
+  replaceLabel(label, vecs) {
+    this.removeLabel(label);
+    this.addMany(label, vecs);
+  }
+
   clear() {
     this.samples = [];
   }

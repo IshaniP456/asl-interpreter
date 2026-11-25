@@ -11,7 +11,7 @@ import CameraPanel from "./components/CameraPanel.jsx";
 import TranslationPanel from "./components/TranslationPanel.jsx";
 import TrainModal from "./components/TrainModal.jsx";
 import { KNNClassifier } from "./lib/classifier.js";
-import { loadSigns, addSign, deleteSign } from "./lib/api.js";
+import { loadSigns, addSign, updateSign, deleteSign } from "./lib/api.js";
 import { speak } from "./lib/speech.js";
 
 // Tuning knobs:
@@ -96,6 +96,20 @@ export default function App() {
     await addSign(label, samples);
   }
 
+  // Edit an existing sign: rename it and/or replace its hand-shape samples.
+  async function handleUpdateSign(oldLabel, { newLabel, samples }) {
+    const c = classifierRef.current;
+    const finalLabel = newLabel || oldLabel;
+    if (Array.isArray(samples) && samples.length) {
+      c.removeLabel(oldLabel);
+      c.addMany(finalLabel, samples);
+    } else if (newLabel && newLabel !== oldLabel) {
+      c.renameLabel(oldLabel, newLabel);
+    }
+    setKnownLabels(c.labels());
+    await updateSign(oldLabel, { newLabel, samples });
+  }
+
   async function handleDeleteSign(label) {
     classifierRef.current.removeLabel(label);
     setKnownLabels(classifierRef.current.labels());
@@ -130,6 +144,7 @@ export default function App() {
           latestVecRef={latestVecRef}
           knownLabels={knownLabels}
           onSave={handleSaveSign}
+          onUpdate={handleUpdateSign}
           onDelete={handleDeleteSign}
           onClose={() => setShowTrainer(false)}
         />

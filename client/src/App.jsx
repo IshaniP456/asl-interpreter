@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import CameraPanel from "./components/CameraPanel.jsx";
 import TranslationPanel from "./components/TranslationPanel.jsx";
 import TrainModal from "./components/TrainModal.jsx";
+import VideoTrainModal from "./components/VideoTrainModal.jsx";
 import { KNNClassifier } from "./lib/classifier.js";
 import { loadSigns, addSign, updateSign, deleteSign } from "./lib/api.js";
 import { speak } from "./lib/speech.js";
@@ -28,6 +29,7 @@ export default function App() {
   const [transcript, setTranscript] = useState("");
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [showTrainer, setShowTrainer] = useState(false);
+  const [showVideoTrainer, setShowVideoTrainer] = useState(false);
 
   const autoSpeakRef = useRef(autoSpeak);
   autoSpeakRef.current = autoSpeak;
@@ -120,9 +122,12 @@ export default function App() {
     <div className="app">
       <header>
         <h1>🤟 ASL Interpreter</h1>
-        <button className="primary" onClick={() => setShowTrainer(true)}>
-          ＋ Add sign / name
-        </button>
+        <div className="header-actions">
+          <button onClick={() => setShowVideoTrainer(true)}>🎞 From video</button>
+          <button className="primary" onClick={() => setShowTrainer(true)}>
+            ＋ Add sign / name
+          </button>
+        </div>
       </header>
 
       <main className="panels">
@@ -147,6 +152,14 @@ export default function App() {
           onUpdate={handleUpdateSign}
           onDelete={handleDeleteSign}
           onClose={() => setShowTrainer(false)}
+        />
+      )}
+
+      {showVideoTrainer && (
+        <VideoTrainModal
+          knownLabels={knownLabels}
+          onSave={handleSaveSign}
+          onClose={() => setShowVideoTrainer(false)}
         />
       )}
 

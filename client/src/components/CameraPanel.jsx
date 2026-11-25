@@ -12,18 +12,9 @@
 // ---------------------------------------------------------------------------
 
 import { useEffect, useRef, useState } from "react";
-import {
-  HandLandmarker,
-  FilesetResolver,
-  DrawingUtils,
-} from "@mediapipe/tasks-vision";
+import { HandLandmarker, DrawingUtils } from "@mediapipe/tasks-vision";
+import { createHandLandmarker } from "../lib/handModel.js";
 import { normalizeLandmarks } from "../lib/landmarks.js";
-
-// Where MediaPipe downloads its brain (wasm + the hand model) from.
-const WASM_URL =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 
 export default function CameraPanel({ onVector }) {
   const videoRef = useRef(null);
@@ -81,12 +72,7 @@ export default function CameraPanel({ onVector }) {
     let cancelled = false;
     (async () => {
       try {
-        const vision = await FilesetResolver.forVisionTasks(WASM_URL);
-        const landmarker = await HandLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
-          runningMode: "VIDEO",
-          numHands: 1,
-        });
+        const landmarker = await createHandLandmarker({ numHands: 1 });
         if (cancelled) return;
         landmarkerRef.current = landmarker;
         setReady(true);

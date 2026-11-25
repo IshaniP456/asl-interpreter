@@ -11,3 +11,8 @@ server/motion-signs.json
 # logs & os junk
 *.log
 .DS_Store
+
+# ML training (big / generated — scripts are tracked, outputs are not)
+ml/venv/
+ml/data/
+ml/models/

@@ -16,3 +16,7 @@ server/motion-signs.json
 ml/venv/
 ml/data/
 ml/models/
+
+# python cache
+__pycache__/
+*.pyc

@@ -44,7 +44,8 @@ def frames(model, labels, dev, landmarker, cap):
         ok, frame = cap.read()
         if not ok:
             continue
-        frame = cv2.flip(frame, 1)
+        # Detect on the RAW (un-mirrored) frame to match training; mirror only
+        # the picture we display (see the flip after drawing below).
         h, w = frame.shape[:2]
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         res = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), t * 33)
@@ -55,6 +56,8 @@ def frames(model, labels, dev, landmarker, cap):
             for lms in res.hand_landmarks:
                 for p in lms:
                     cv2.circle(frame, (int(p.x * w), int(p.y * h)), 4, (182, 114, 244), -1)
+
+        frame = cv2.flip(frame, 1)  # mirror for display only, after detection + dots
 
         if t % PREDICT_EVERY == 0 and len(buf) >= SEQ_LEN // 2:
             guesses = predict(model, labels, dev, np.array(buf), topk=3)

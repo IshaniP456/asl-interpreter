@@ -84,7 +84,9 @@ def main():
                 time.sleep(0.02)
                 continue
             fails = 0
-            frame = cv2.flip(frame, 1)
+            # Run MediaPipe on the RAW (un-mirrored) frame, exactly like the
+            # training extractor does. Mirroring before detection flips
+            # MediaPipe's Left/Right label and puts hands in the wrong slot.
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             res = landmarker.detect_for_video(mp_img, t * 33)
@@ -103,6 +105,7 @@ def main():
                     for lms in res.hand_landmarks:
                         for p in lms:
                             cv2.circle(frame, (int(p.x * w), int(p.y * h)), 3, (244, 114, 182), -1)
+                frame = cv2.flip(frame, 1)  # mirror for display only, after detection
                 for i, (word, p) in enumerate(guesses):
                     cv2.putText(frame, f"{word} {p*100:4.1f}%", (12, 28 + i * 26),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, (34, 211, 238), 2)

@@ -1,0 +1,26 @@
+{
+  "words": 1992,
+  "clips": 12153,
+  "train": 8400,
+  "val": 2281,
+  "test": 1472,
+  "best_epoch": 128,
+  "val_top1": 0.25602805786935556,
+  "val_top5": 0.5738711091626479,
+  "test_top1": 0.24320652173913043,
+  "test_top5": 0.5414402173913043,
+  "args": {
+    "epochs": 150,
+    "batch_size": 32,
+    "lr": 0.001,
+    "hidden": 256,
+    "layers": 2,
+    "dropout": 0.4,
+    "glosses": null,
+    "top_n": 2000,
+    "min_clips": 1,
+    "mirror_p": 0.5,
+    "seed": 0,
+    "out": "../models_best_w2000"
+  }
+}

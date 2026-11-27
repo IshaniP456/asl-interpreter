@@ -63,7 +63,7 @@ export default function App() {
     (async () => {
       const signs = await loadSigns();
       for (const s of signs) classifierRef.current.addMany(s.label, s.samples);
-      // Built-in A-Z (skips any letter the user has taught their own version of).
+      // Built-in A-Z, merged into any taught letter of the same name.
       await addAlphabetSeed(classifierRef.current, signs.map((s) => s.label));
       setKnownLabels(classifierRef.current.labels());
 

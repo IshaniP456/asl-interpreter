@@ -7,16 +7,17 @@
 // ---------------------------------------------------------------------------
 
 const LS_KEY = "asl-signs";
+const LS_MOTION_KEY = "asl-motion-signs";
 
-function loadLocal() {
+function loadLocal(key = LS_KEY) {
   try {
-    return JSON.parse(localStorage.getItem(LS_KEY)) || [];
+    return JSON.parse(localStorage.getItem(key)) || [];
   } catch {
     return [];
   }
 }
-function saveLocal(signs) {
-  localStorage.setItem(LS_KEY, JSON.stringify(signs));
+function saveLocal(signs, key = LS_KEY) {
+  localStorage.setItem(key, JSON.stringify(signs));
 }
 
 // Get every known sign: [{ label, samples: [[...],...] }, ...]
@@ -92,6 +93,50 @@ export async function deleteSign(label) {
     return await res.json();
   } catch {
     saveLocal(loadLocal().filter((s) => s.label !== label));
+    return { ok: true, offline: true };
+  }
+}
+
+// --- MOTION signs: [{ label, sequences: [[frame,...], ...] }, ...] ----------
+
+export async function loadMotionSigns() {
+  try {
+    const res = await fetch("/api/motion-signs");
+    if (!res.ok) throw new Error("bad status");
+    return await res.json();
+  } catch {
+    return loadLocal(LS_MOTION_KEY);
+  }
+}
+
+export async function addMotionSign(label, sequences) {
+  try {
+    const res = await fetch("/api/motion-signs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label, sequences }),
+    });
+    if (!res.ok) throw new Error("bad status");
+    return await res.json();
+  } catch {
+    const signs = loadLocal(LS_MOTION_KEY);
+    const existing = signs.find((s) => s.label === label);
+    if (existing) existing.sequences.push(...sequences);
+    else signs.push({ label, sequences });
+    saveLocal(signs, LS_MOTION_KEY);
+    return { ok: true, offline: true };
+  }
+}
+
+export async function deleteMotionSign(label) {
+  try {
+    const res = await fetch(`/api/motion-signs/${encodeURIComponent(label)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) throw new Error("bad status");
+    return await res.json();
+  } catch {
+    saveLocal(loadLocal(LS_MOTION_KEY).filter((s) => s.label !== label), LS_MOTION_KEY);
     return { ok: true, offline: true };
   }
 }

@@ -1,0 +1,7 @@
+{
+  "feature_dim": 126,
+  "seq_len": 32,
+  "hidden": 256,
+  "layers": 2,
+  "classes": 100
+}

@@ -1,0 +1,26 @@
+{
+  "words": 300,
+  "clips": 3080,
+  "train": 2138,
+  "val": 516,
+  "test": 426,
+  "best_epoch": 123,
+  "val_top1": 0.49224806201550386,
+  "val_top5": 0.7810077519379846,
+  "test_top1": 0.5070422535211268,
+  "test_top5": 0.7652582159624414,
+  "args": {
+    "epochs": 150,
+    "batch_size": 32,
+    "lr": 0.001,
+    "hidden": 256,
+    "layers": 2,
+    "dropout": 0.4,
+    "glosses": null,
+    "top_n": 300,
+    "min_clips": 1,
+    "mirror_p": 0.5,
+    "seed": 0,
+    "out": "../models_best_w300"
+  }
+}

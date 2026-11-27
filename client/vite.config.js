@@ -11,6 +11,11 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": "http://localhost:3001",
+      // Trained word model (ml/scripts/api.py). /ml/predict -> :5002/predict
+      "/ml": {
+        target: "http://localhost:5002",
+        rewrite: (path) => path.replace(/^\/ml/, ""),
+      },
     },
   },
 });

@@ -1,0 +1,8 @@
+yt-dlp
+mediapipe>=0.10,<0.11
+opencv-python
+numpy<2
+torch
+tqdm
+flask
+pyarrow<18

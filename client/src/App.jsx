@@ -11,36 +11,100 @@ import CameraPanel from "./components/CameraPanel.jsx";
 import TranslationPanel from "./components/TranslationPanel.jsx";
 import TrainModal from "./components/TrainModal.jsx";
 import VideoTrainModal from "./components/VideoTrainModal.jsx";
+import MotionTrainModal from "./components/MotionTrainModal.jsx";
 import { KNNClassifier } from "./lib/classifier.js";
-import { loadSigns, addSign, updateSign, deleteSign } from "./lib/api.js";
+import { MotionClassifier } from "./lib/motionClassifier.js";
+import { movementEnergy } from "./lib/sequence.js";
+import {
+  loadSigns, addSign, updateSign, deleteSign,
+  loadMotionSigns, addMotionSign, deleteMotionSign,
+} from "./lib/api.js";
 import { speak } from "./lib/speech.js";
+import { addAlphabetSeed } from "./lib/alphabetSeed.js";
+import { checkWordModel, predictWord, rawMotion } from "./lib/wordModel.js";
 
-// Tuning knobs:
+// Tuning knobs (static):
 const CONFIDENCE_GATE = 0.55;  // ignore guesses the bouncer isn't sure about
 const STABLE_FRAMES = 12;      // ~0.4s of a steady sign before we "type" it
 
+// Tuning knobs (motion segmentation) — these are the ones to fiddle with if
+// motion recognition feels too eager or too sleepy:
+const MOTION_START = 0.015;    // frame-to-frame movement that starts a gesture
+const QUIET_FRAMES = 7;        // this many still frames in a row = gesture over
+const MIN_GESTURE_FRAMES = 6;  // ignore twitches shorter than this
+const MAX_GESTURE_FRAMES = 90; // safety cap (~3s) so a gesture can't run forever
+const MOTION_CONFIDENCE = 0.5; // how sure DTW must be to "type" a motion word
+const MOTION_COOLDOWN_MS = 700;// after a motion fires, ignore static briefly
+
+// Tuning knobs (trained WORD model, ml/scripts/api.py). Segmentation here uses
+// RAW hand movement (screen units), so a hand travelling across the frame
+// counts as motion even when its shape stays the same.
+const WORD_START = 0.01;       // mean dot movement per frame that starts a word (calibrated on WLASL clips)
+const WORD_QUIET_FRAMES = 8;   // still frames in a row that end it
+const WORD_MIN_FRAMES = 10;    // shorter = a twitch, not a sign
+const WORD_MAX_FRAMES = 120;   // safety cap (~4s)
+const WORD_AUTO_COMMIT = 0.5;  // top guess this sure -> typed automatically
+
 export default function App() {
   const classifierRef = useRef(new KNNClassifier(5));
+  const motionClassifierRef = useRef(new MotionClassifier());
   const latestVecRef = useRef(null);  // freshest hand fingerprint (for training)
   const stabilityRef = useRef({ label: null, count: 0, committed: null });
 
+  // Motion segmentation state (lives in refs so it doesn't trigger re-renders).
+  const prevVecRef = useRef(null);
+  const gestureRef = useRef({ active: false, frames: [], quiet: 0 });
+  const cooldownUntilRef = useRef(0);
+
+  // Trained word model state.
+  const prevRawRef = useRef(null);
+  const wordSegRef = useRef({ active: false, frames: [], quiet: 0 });
+  const lastMotionCommitRef = useRef(0);   // when a taught (DTW) motion sign last fired
+
   const [knownLabels, setKnownLabels] = useState([]);
+  const [motionLabels, setMotionLabels] = useState([]);
   const [current, setCurrent] = useState({ label: null, confidence: 0 });
   const [transcript, setTranscript] = useState("");
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [showTrainer, setShowTrainer] = useState(false);
   const [showVideoTrainer, setShowVideoTrainer] = useState(false);
+  const [showMotionTrainer, setShowMotionTrainer] = useState(false);
+  const [wordModel, setWordModel] = useState(null);   // { words, labels } or null = offline
+  const [wordGuesses, setWordGuesses] = useState([]); // [{ word, prob }]
+  const wordModelRef = useRef(null);
+  wordModelRef.current = wordModel;
 
   const autoSpeakRef = useRef(autoSpeak);
   autoSpeakRef.current = autoSpeak;
 
-  // Load every previously-taught sign on startup.
+  // Load every previously-taught sign (static + motion) on startup.
   useEffect(() => {
     (async () => {
       const signs = await loadSigns();
       for (const s of signs) classifierRef.current.addMany(s.label, s.samples);
+      // Built-in A-Z, merged into any taught letter of the same name.
+      await addAlphabetSeed(classifierRef.current, signs.map((s) => s.label));
       setKnownLabels(classifierRef.current.labels());
+
+      const motion = await loadMotionSigns();
+      for (const s of motion) motionClassifierRef.current.addMany(s.label, s.sequences);
+      setMotionLabels(motionClassifierRef.current.labels());
     })();
+  }, []);
+
+  // Find the word-model server (and keep checking, so starting it later works).
+  useEffect(() => {
+    let stop = false;
+    async function poll() {
+      const info = await checkWordModel();
+      if (!stop) setWordModel(info);
+    }
+    poll();
+    const id = setInterval(poll, 10000);
+    return () => {
+      stop = true;
+      clearInterval(id);
+    };
   }, []);
 
   // Append a committed token to the sentence.
@@ -56,36 +120,130 @@ export default function App() {
     if (autoSpeakRef.current) speak(label);
   }
 
+  // A buffered gesture just finished: ask the motion bouncer what it was.
+  function endGesture() {
+    const g = gestureRef.current;
+    const frames = g.frames;
+    g.active = false;
+    g.frames = [];
+    g.quiet = 0;
+    if (frames.length < MIN_GESTURE_FRAMES) return;
+
+    const { label, confidence } = motionClassifierRef.current.predict(frames);
+    if (label && confidence >= MOTION_CONFIDENCE) {
+      commit(label);
+      lastMotionCommitRef.current = Date.now();
+      cooldownUntilRef.current = Date.now() + MOTION_COOLDOWN_MS; // hush static
+    }
+  }
+
+  // A word-sized movement just finished: ask the trained model what it was.
+  async function endWord() {
+    const w = wordSegRef.current;
+    const frames = w.frames;
+    w.active = false;
+    w.frames = [];
+    w.quiet = 0;
+    // Short movements (e.g. moving between fingerspelled letters) are ignored
+    // and don't pause letter typing.
+    if (frames.length < WORD_MIN_FRAMES || !wordModelRef.current) return;
+    cooldownUntilRef.current = Date.now() + MOTION_COOLDOWN_MS;
+
+    const startedAt = Date.now();
+    const guesses = await predictWord(frames, 5);
+    if (!guesses) {
+      setWordModel(null); // server went away
+      return;
+    }
+    setWordGuesses(guesses);
+    const top = guesses[0];
+    // A taught motion sign (DTW) for this same gesture wins: the user's own
+    // signs take priority over the general model.
+    const dtwJustFired = lastMotionCommitRef.current >= startedAt - 1500;
+    if (top && top.prob >= WORD_AUTO_COMMIT && !dtwJustFired) commit(top.word);
+  }
+
+  // Called every frame by CameraPanel (before handleVector) with raw hands.
+  function handleFrame(frame) {
+    const w = wordSegRef.current;
+    const prev = prevRawRef.current;
+    prevRawRef.current = frame.hands.length ? frame : null;
+
+    if (!frame.hands.length) {
+      if (w.active) endWord();
+      return;
+    }
+    if (!wordModelRef.current) return;
+
+    const move = rawMotion(frame, prev);
+    if (move > WORD_START) {
+      if (!w.active) {
+        w.active = true;
+        w.frames = prev ? [prev] : [];
+      }
+      w.frames.push(frame);
+      w.quiet = 0;
+      if (w.frames.length >= WORD_MAX_FRAMES) endWord();
+    } else if (w.active) {
+      w.frames.push(frame);
+      w.quiet++;
+      if (w.quiet >= WORD_QUIET_FRAMES) endWord();
+    }
+  }
+
   // Called ~30x/second by CameraPanel with the latest hand fingerprint.
   function handleVector(vec) {
     latestVecRef.current = vec;
+    const g = gestureRef.current;
 
     if (!vec) {
-      // Hand left the frame: reset so the same sign can be typed again later.
+      // Hand left the frame: finish any in-progress gesture, then reset all.
+      if (g.active) endGesture();
       setCurrent({ label: null, confidence: 0 });
       stabilityRef.current = { label: null, count: 0, committed: null };
+      prevVecRef.current = null;
       return;
     }
 
+    // ----- MOTION PATH: watch movement to carve gestures out of the stream ---
+    const prev = prevVecRef.current;
+    const move = prev ? movementEnergy(vec, prev) : 0;
+    prevVecRef.current = vec;
+
+    if (move > MOTION_START) {
+      // Hand is moving: we're inside a gesture.
+      if (!g.active) {
+        g.active = true;
+        g.frames = prev ? [prev] : []; // include the frame the motion began from
+      }
+      g.frames.push(vec);
+      g.quiet = 0;
+      if (g.frames.length >= MAX_GESTURE_FRAMES) endGesture();
+    } else if (g.active) {
+      // Hand went still while mid-gesture: count quiet frames, then end it.
+      g.frames.push(vec);
+      g.quiet++;
+      if (g.quiet >= QUIET_FRAMES) endGesture();
+    }
+
+    // ----- STATIC PATH: only when NOT mid-gesture and not just after one ------
     const { label, confidence } = classifierRef.current.predict(vec);
-    setCurrent({ label, confidence });
+    if (!g.active) setCurrent({ label, confidence });
+
+    // No letters while a word is being signed (the hand is travelling).
+    if (g.active || wordSegRef.current.active || Date.now() < cooldownUntilRef.current) return;
 
     const st = stabilityRef.current;
-
     if (!label || confidence < CONFIDENCE_GATE) {
       st.count = 0;
       st.label = null;
-      // Note: we keep `committed` so we don't re-fire the same held sign.
       return;
     }
-
     if (label === st.label) st.count++;
     else {
       st.label = label;
       st.count = 1;
     }
-
-    // Held long enough AND it's not the sign we just committed -> type it.
     if (st.count >= STABLE_FRAMES && label !== st.committed) {
       commit(label);
       st.committed = label;
@@ -118,11 +276,25 @@ export default function App() {
     await deleteSign(label);
   }
 
+  // --- motion sign handlers ---
+  async function handleSaveMotion(label, sequences) {
+    motionClassifierRef.current.addMany(label, sequences);
+    setMotionLabels(motionClassifierRef.current.labels());
+    await addMotionSign(label, sequences);
+  }
+
+  async function handleDeleteMotion(label) {
+    motionClassifierRef.current.removeLabel(label);
+    setMotionLabels(motionClassifierRef.current.labels());
+    await deleteMotionSign(label);
+  }
+
   return (
     <div className="app">
       <header>
         <h1>🤟 ASL Interpreter</h1>
         <div className="header-actions">
+          <button onClick={() => setShowMotionTrainer(true)}>🌀 Motion sign</button>
           <button onClick={() => setShowVideoTrainer(true)}>🎞 From video</button>
           <button className="primary" onClick={() => setShowTrainer(true)}>
             ＋ Add sign / name
@@ -131,13 +303,19 @@ export default function App() {
       </header>
 
       <main className="panels">
-        <CameraPanel onVector={handleVector} />
+        <CameraPanel onVector={handleVector} onFrame={handleFrame} />
         <TranslationPanel
           current={current}
           transcript={transcript}
           autoSpeak={autoSpeak}
           setAutoSpeak={setAutoSpeak}
-          knownLabels={knownLabels}
+          knownLabels={[...knownLabels, ...motionLabels]}
+          wordModel={wordModel}
+          wordGuesses={wordGuesses}
+          onPickWord={(word) => {
+            commit(word);
+            setWordGuesses([]);
+          }}
           onSpace={() => setTranscript((p) => p + " ")}
           onClear={() => setTranscript("")}
           onBackspace={() => setTranscript((p) => p.slice(0, -1))}
@@ -163,10 +341,22 @@ export default function App() {
         />
       )}
 
+      {showMotionTrainer && (
+        <MotionTrainModal
+          latestVecRef={latestVecRef}
+          knownLabels={motionLabels}
+          onSave={handleSaveMotion}
+          onDelete={handleDeleteMotion}
+          onClose={() => setShowMotionTrainer(false)}
+        />
+      )}
+
       <footer>
         <p>
-          Recognises hand <em>shapes</em> (great for the ASL alphabet + custom
-          name-signs). Full motion-based ASL is a future upgrade.
+          Reads static hand <em>shapes</em> (alphabet + custom names) <strong>and</strong>{" "}
+          <em>motion</em> signs you teach it (hello, thank you…) via DTW sequence
+          matching, plus a trained model of common ASL words (when its server
+          is running). Hold still to type a letter; move to type a word.
         </p>
       </footer>
     </div>

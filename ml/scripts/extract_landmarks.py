@@ -8,6 +8,7 @@ arrays are tiny, so with --delete-videos we drop the mp4 after extraction.
 Usage:
   python extract_landmarks.py
   python extract_landmarks.py --delete-videos
+  python extract_landmarks.py --workers 6      # parallel, much faster
 """
 
 import argparse
@@ -81,10 +82,26 @@ def extract_clip(video_path, frame_start, frame_end, landmarker, fps):
     return np.asarray(feats, dtype=np.float32)
 
 
+def _extract_one(m):
+    """Worker: extract one manifest entry. Returns (entry, seq or None)."""
+    video_path = ROOT / m["path"]
+    if not video_path.exists():
+        return m, None
+    # A fresh landmarker per clip keeps the VIDEO-mode timestamps clean.
+    landmarker = make_landmarker()
+    try:
+        seq = extract_clip(video_path, m["frame_start"], m["frame_end"], landmarker, m.get("fps", 25))
+    finally:
+        landmarker.close()
+    return m, seq
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--delete-videos", action="store_true")
     ap.add_argument("--min-frames", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=1,
+                    help="parallel processes (e.g. 6 on an M-series Mac)")
     args = ap.parse_args()
 
     ensure_model()
@@ -93,20 +110,21 @@ def main():
 
     index = json.loads(INDEX.read_text()) if INDEX.exists() else []
     done = {(e["gloss"], e["video_id"]) for e in index}
+    todo = [m for m in manifest
+            if (m["gloss"], m["video_id"]) not in done and (ROOT / m["path"]).exists()]
+
+    if args.workers > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        pool = ProcessPoolExecutor(args.workers)
+        results = pool.map(_extract_one, todo, chunksize=4)
+    else:
+        pool = None
+        results = map(_extract_one, todo)
 
     kept, skipped = 0, 0
-    for m in tqdm(manifest, desc="extracting"):
-        if (m["gloss"], m["video_id"]) in done:
-            continue
+    for n, (m, seq) in enumerate(tqdm(results, total=len(todo), desc="extracting"), 1):
         video_path = ROOT / m["path"]
-        if not video_path.exists():
-            continue
-        # A fresh landmarker per clip keeps the VIDEO-mode timestamps clean.
-        landmarker = make_landmarker()
-        seq = extract_clip(video_path, m["frame_start"], m["frame_end"], landmarker, m.get("fps", 25))
-        landmarker.close()
-
-        if len(seq) < args.min_frames:
+        if seq is None or len(seq) < args.min_frames:
             skipped += 1
         else:
             out_dir = LANDMARKS / m["gloss"]
@@ -121,7 +139,11 @@ def main():
             kept += 1
         if args.delete_videos and video_path.exists():
             video_path.unlink()
-        INDEX.write_text(json.dumps(index, indent=2))
+        if n % 50 == 0:
+            INDEX.write_text(json.dumps(index, indent=2))   # save progress
+    INDEX.write_text(json.dumps(index, indent=2))
+    if pool:
+        pool.shutdown()
 
     glosses = sorted({e["gloss"] for e in index})
     print(f"\nExtracted {kept} new clips ({skipped} too short / no hands skipped).")

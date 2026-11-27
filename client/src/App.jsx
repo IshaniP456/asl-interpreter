@@ -20,6 +20,7 @@ import {
   loadMotionSigns, addMotionSign, deleteMotionSign,
 } from "./lib/api.js";
 import { speak } from "./lib/speech.js";
+import { addAlphabetSeed } from "./lib/alphabetSeed.js";
 
 // Tuning knobs (static):
 const CONFIDENCE_GATE = 0.55;  // ignore guesses the bouncer isn't sure about
@@ -62,6 +63,8 @@ export default function App() {
     (async () => {
       const signs = await loadSigns();
       for (const s of signs) classifierRef.current.addMany(s.label, s.samples);
+      // Built-in A-Z (skips any letter the user has taught their own version of).
+      await addAlphabetSeed(classifierRef.current, signs.map((s) => s.label));
       setKnownLabels(classifierRef.current.labels());
 
       const motion = await loadMotionSigns();

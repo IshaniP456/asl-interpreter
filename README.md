@@ -48,9 +48,19 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-Open http://localhost:5173 and allow camera access.
+**Word model** (optional, recognizes 100 common ASL words; third terminal):
+```bash
+cd ml
+python3.11 -m venv venv && venv/bin/python -m pip install -r requirements.txt   # first time
+venv/bin/python scripts/api.py   # http://localhost:5002
+```
+Uses `ml/release/wlasl100` by default; `ASL_MODEL_DIR=release/wlasl300` for 300 words.
 
-> The frontend also works with the backend off (it falls back to browser
+Open http://localhost:5173 and allow camera access. The translation panel shows
+"Word model: 100 words" with a green dot when the word model is reachable.
+
+> Without the word model the app works as before (letters, taught signs,
+> motion signs). The frontend also works with the backend off (it falls back to browser
 > localStorage), but running both lets taught signs persist properly.
 
 ---

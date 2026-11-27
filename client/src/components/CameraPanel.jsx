@@ -6,6 +6,8 @@
 //   2. Draw those dots + the skeleton on top of the video (the cool overlay).
 //   3. Normalize the first hand into 63 numbers and hand them UP to App via
 //      the onVector() callback, which decides what to do with them.
+//   4. Also hand App the RAW dots of up to two hands + their Left/Right
+//      labels via onFrame(), for the trained word model (lib/wordModel.js).
 //
 // The camera can be turned OFF — this fully releases the webcam (the little
 // camera light goes dark) and stops any translation.
@@ -15,8 +17,9 @@ import { useEffect, useRef, useState } from "react";
 import { HandLandmarker, DrawingUtils } from "@mediapipe/tasks-vision";
 import { createHandLandmarker } from "../lib/handModel.js";
 import { normalizeLandmarks } from "../lib/landmarks.js";
+import { toRawFrame } from "../lib/wordModel.js";
 
-export default function CameraPanel({ onVector }) {
+export default function CameraPanel({ onVector, onFrame }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const landmarkerRef = useRef(null);
@@ -24,6 +27,8 @@ export default function CameraPanel({ onVector }) {
   const lastVideoTimeRef = useRef(-1);
   const onVectorRef = useRef(onVector);
   onVectorRef.current = onVector; // always call the freshest callback
+  const onFrameRef = useRef(onFrame);
+  onFrameRef.current = onFrame;
 
   const [ready, setReady] = useState(false); // hand model finished loading?
   const [cameraOn, setCameraOn] = useState(true);
@@ -50,6 +55,10 @@ export default function CameraPanel({ onVector }) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const drawer = new DrawingUtils(ctx);
 
+      // Raw two-hand frame for the word model (sent before onVector so App
+      // can pair this frame with the fingerprint that follows).
+      onFrameRef.current?.(toRawFrame(result));
+
       if (result.landmarks && result.landmarks.length > 0) {
         for (const hand of result.landmarks) {
           drawer.drawConnectors(hand, HandLandmarker.HAND_CONNECTIONS, {
@@ -72,7 +81,8 @@ export default function CameraPanel({ onVector }) {
     let cancelled = false;
     (async () => {
       try {
-        const landmarker = await createHandLandmarker({ numHands: 1 });
+        // Two hands: many word signs use both. Letters still read the first hand.
+        const landmarker = await createHandLandmarker({ numHands: 2 });
         if (cancelled) return;
         landmarkerRef.current = landmarker;
         setReady(true);
@@ -125,6 +135,7 @@ export default function CameraPanel({ onVector }) {
       const canvas = canvasRef.current;
       if (canvas) canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
       lastVideoTimeRef.current = -1;
+      onFrameRef.current?.({ hands: [] });
       onVectorRef.current?.(null);
     };
   }, [ready, cameraOn]);

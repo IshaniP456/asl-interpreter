@@ -227,3 +227,13 @@ button.danger { background: var(--danger); border-color: var(--danger); }
 .known-list { margin-top: 18px; border-top: 1px solid #334155; padding-top: 14px; }
 
 footer { margin-top: 24px; color: var(--muted); font-size: 0.85rem; text-align: center; }
+
+/* Trained word model: status line + clickable top guesses */
+.word-model { margin: 10px 0; font-size: 0.9rem; }
+.word-model-head { display: flex; align-items: center; gap: 8px; color: var(--muted, #94a3b8); }
+.word-model .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; }
+.word-model .dot.on { background: #22c55e; }
+.word-guesses { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip.guess { cursor: pointer; font: inherit; }
+.chip.guess:first-child { border-color: var(--accent, #22d3ee); }
+.chip.guess .pct { opacity: 0.65; font-size: 0.8em; margin-left: 4px; }

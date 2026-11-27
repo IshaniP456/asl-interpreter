@@ -14,6 +14,9 @@ export default function TranslationPanel({
   onClear,
   onBackspace,
   knownLabels,
+  wordModel,        // { words } when the trained word model is reachable, else null
+  wordGuesses = [], // [{ word, prob }] for the last word-sized movement
+  onPickWord,
 }) {
   const confPct = Math.round((current?.confidence || 0) * 100);
 
@@ -27,6 +30,29 @@ export default function TranslationPanel({
           <div className="conf-fill" style={{ width: `${confPct}%` }} />
         </div>
         <span className="conf-text">{confPct}% sure</span>
+      </div>
+
+      <div className="word-model">
+        <div className="word-model-head">
+          <span className={wordModel ? "dot on" : "dot"} />
+          {wordModel
+            ? `Word model: ${wordModel.words} words`
+            : "Word model offline (start ml/scripts/api.py)"}
+        </div>
+        {wordModel && wordGuesses.length > 0 && (
+          <div className="word-guesses">
+            {wordGuesses.map((g) => (
+              <button
+                key={g.word}
+                className="chip guess"
+                onClick={() => onPickWord?.(g.word)}
+                title="Add this word"
+              >
+                {g.word} <span className="pct">{Math.round(g.prob * 100)}%</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="transcript-box">

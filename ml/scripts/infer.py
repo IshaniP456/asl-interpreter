@@ -3,6 +3,7 @@ landmark sequence. Used by test_video.py and test_webcam.py.
 """
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -12,15 +13,27 @@ from common import resample_sequence, SEQ_LEN, normalize_hand, FEATS_PER_HAND, F
 from train import GRUClassifier, device
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = ROOT / "models"
+MODELS = ROOT / "models"                    # where train.py writes (gitignored)
+RELEASE = ROOT / "release" / "wlasl100"     # the shipped model (committed)
 
 
-def load_model():
-    labels = json.loads((MODELS / "labels.json").read_text())
-    cfg = json.loads((MODELS / "config.json").read_text())
+def model_dir(path=None):
+    """Which model to load: an explicit path, else $ASL_MODEL_DIR, else a model
+    you trained locally in ml/models, else the shipped ml/release/wlasl100."""
+    if path:
+        return Path(path)
+    if os.environ.get("ASL_MODEL_DIR"):
+        return Path(os.environ["ASL_MODEL_DIR"])
+    return MODELS if (MODELS / "model.pt").exists() else RELEASE
+
+
+def load_model(path=None):
+    d = model_dir(path)
+    labels = json.loads((d / "labels.json").read_text())
+    cfg = json.loads((d / "config.json").read_text())
     dev = device()
     model = GRUClassifier(cfg["feature_dim"], cfg["classes"], cfg["hidden"], cfg["layers"]).to(dev)
-    model.load_state_dict(torch.load(MODELS / "model.pt", map_location=dev))
+    model.load_state_dict(torch.load(d / "model.pt", map_location=dev))
     model.eval()
     return model, labels, dev
 

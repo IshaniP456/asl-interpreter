@@ -18,6 +18,9 @@ Usage:
 
 import argparse
 import json
+import re
+import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -30,19 +33,36 @@ SAMPLES = HF_DIR / "samples.json"
 VIDEOS = ROOT / "data" / "videos"
 
 
-def fetch(url, dest, tries=3):
+def _rate_limit_wait(err):
+    """Seconds to wait after HTTP 429. Hugging Face allows ~3,000 anonymous file
+    requests per 5 minutes and says when the window resets ("...;t=<seconds>")."""
+    hdr = err.headers.get("RateLimit", "") if err.headers else ""
+    m = re.search(r"t=(\d+)", hdr)
+    if m:
+        return int(m.group(1)) + 2
+    retry = err.headers.get("Retry-After") if err.headers else None
+    return int(retry) + 2 if retry and retry.isdigit() else 30
+
+
+def fetch(url, dest, tries=3, max_waits=20):
     tmp = dest.with_suffix(dest.suffix + ".part")
-    for attempt in range(tries):
+    failures = waits = 0
+    while failures < tries:
         try:
             with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
                 while chunk := r.read(1 << 16):
                     f.write(chunk)
             tmp.rename(dest)
             return True
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and waits < max_waits:      # rate limited: wait, don't give up
+                waits += 1
+                time.sleep(_rate_limit_wait(e))
+                continue
+            failures += 1
         except Exception:
-            if attempt == tries - 1:
-                tmp.unlink(missing_ok=True)
-                return False
+            failures += 1
+    tmp.unlink(missing_ok=True)
     return False
 
 

@@ -18,6 +18,7 @@ import { movementEnergy } from "./lib/sequence.js";
 import {
   loadSigns, addSign, updateSign, deleteSign,
   loadMotionSigns, addMotionSign, deleteMotionSign,
+  completeTranscript,
 } from "./lib/api.js";
 import { speak } from "./lib/speech.js";
 import { addAlphabetSeed } from "./lib/alphabetSeed.js";
@@ -45,6 +46,13 @@ const WORD_MIN_FRAMES = 10;    // shorter = a twitch, not a sign
 const WORD_MAX_FRAMES = 120;   // safety cap (~4s)
 const WORD_AUTO_COMMIT = 0.5;  // top guess this sure -> typed automatically
 
+// Recognition modes keep the three brains from fighting each other:
+//   letters  -> only single-letter fingerspelling (static KNN)
+//   words    -> only the trained word model
+//   mysigns  -> only the custom signs you taught (static + motion DTW)
+const isLetter = (l) => l.length === 1;
+const isCustomStatic = (l) => l.length > 1;
+
 export default function App() {
   const classifierRef = useRef(new KNNClassifier(5));
   const motionClassifierRef = useRef(new MotionClassifier());
@@ -60,6 +68,8 @@ export default function App() {
   const prevRawRef = useRef(null);
   const wordSegRef = useRef({ active: false, frames: [], quiet: 0 });
   const lastMotionCommitRef = useRef(0);   // when a taught (DTW) motion sign last fired
+  const lastWordRef = useRef(null);        // last auto-typed word (de-dupe repeats)
+  const wordSlotsRef = useRef([]);         // top-k candidates per typed word (for AI clean-up)
 
   const [knownLabels, setKnownLabels] = useState([]);
   const [motionLabels, setMotionLabels] = useState([]);
@@ -69,10 +79,30 @@ export default function App() {
   const [showTrainer, setShowTrainer] = useState(false);
   const [showVideoTrainer, setShowVideoTrainer] = useState(false);
   const [showMotionTrainer, setShowMotionTrainer] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
   const [wordModel, setWordModel] = useState(null);   // { words, labels } or null = offline
   const [wordGuesses, setWordGuesses] = useState([]); // [{ word, prob }]
   const wordModelRef = useRef(null);
   wordModelRef.current = wordModel;
+
+  // Which recognizer is active. Default to words (the trained model) so letters
+  // stop interfering while signing words.
+  const [mode, setMode] = useState("words");
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
+  // Switching mode clears any half-finished gesture/guess so nothing stale fires.
+  useEffect(() => {
+    gestureRef.current = { active: false, frames: [], quiet: 0 };
+    wordSegRef.current = { active: false, frames: [], quiet: 0 };
+    stabilityRef.current = { label: null, count: 0, committed: null };
+    prevVecRef.current = null;
+    prevRawRef.current = null;
+    lastWordRef.current = null;
+    wordSlotsRef.current = [];
+    setCurrent({ label: null, confidence: 0 });
+    setWordGuesses([]);
+  }, [mode]);
 
   const autoSpeakRef = useRef(autoSpeak);
   autoSpeakRef.current = autoSpeak;
@@ -149,28 +179,33 @@ export default function App() {
     if (frames.length < WORD_MIN_FRAMES || !wordModelRef.current) return;
     cooldownUntilRef.current = Date.now() + MOTION_COOLDOWN_MS;
 
-    const startedAt = Date.now();
     const guesses = await predictWord(frames, 5);
     if (!guesses) {
       setWordModel(null); // server went away
       return;
     }
+    if (!guesses.length) return;
     setWordGuesses(guesses);
+
     const top = guesses[0];
-    // A taught motion sign (DTW) for this same gesture wins: the user's own
-    // signs take priority over the general model.
-    const dtwJustFired = lastMotionCommitRef.current >= startedAt - 1500;
-    if (top && top.prob >= WORD_AUTO_COMMIT && !dtwJustFired) commit(top.word);
+    // Don't type the same word twice in a row (kills "apple apple apple...").
+    if (top.word === lastWordRef.current) return;
+    lastWordRef.current = top.word;
+    // Remember this sign's candidate words so the AI clean-up can choose better.
+    wordSlotsRef.current.push(guesses.map((g) => g.word));
+    commit(top.word);
   }
 
   // Called every frame by CameraPanel (before handleVector) with raw hands.
   function handleFrame(frame) {
+    if (modeRef.current !== "words") return;   // word model only runs in Words mode
     const w = wordSegRef.current;
     const prev = prevRawRef.current;
     prevRawRef.current = frame.hands.length ? frame : null;
 
     if (!frame.hands.length) {
       if (w.active) endWord();
+      lastWordRef.current = null;   // a pause lets you sign the same word again
       return;
     }
     if (!wordModelRef.current) return;
@@ -193,45 +228,50 @@ export default function App() {
 
   // Called ~30x/second by CameraPanel with the latest hand fingerprint.
   function handleVector(vec) {
+    const mode = modeRef.current;
     latestVecRef.current = vec;
     const g = gestureRef.current;
 
     if (!vec) {
       // Hand left the frame: finish any in-progress gesture, then reset all.
-      if (g.active) endGesture();
+      if (mode === "mysigns" && g.active) endGesture();
       setCurrent({ label: null, confidence: 0 });
       stabilityRef.current = { label: null, count: 0, committed: null };
       prevVecRef.current = null;
       return;
     }
 
-    // ----- MOTION PATH: watch movement to carve gestures out of the stream ---
-    const prev = prevVecRef.current;
-    const move = prev ? movementEnergy(vec, prev) : 0;
-    prevVecRef.current = vec;
-
-    if (move > MOTION_START) {
-      // Hand is moving: we're inside a gesture.
-      if (!g.active) {
-        g.active = true;
-        g.frames = prev ? [prev] : []; // include the frame the motion began from
+    // ----- MOTION PATH (My signs only): carve DTW gestures out of the stream --
+    if (mode === "mysigns") {
+      const prev = prevVecRef.current;
+      const move = prev ? movementEnergy(vec, prev) : 0;
+      prevVecRef.current = vec;
+      if (move > MOTION_START) {
+        if (!g.active) {
+          g.active = true;
+          g.frames = prev ? [prev] : [];
+        }
+        g.frames.push(vec);
+        g.quiet = 0;
+        if (g.frames.length >= MAX_GESTURE_FRAMES) endGesture();
+      } else if (g.active) {
+        g.frames.push(vec);
+        g.quiet++;
+        if (g.quiet >= QUIET_FRAMES) endGesture();
       }
-      g.frames.push(vec);
-      g.quiet = 0;
-      if (g.frames.length >= MAX_GESTURE_FRAMES) endGesture();
-    } else if (g.active) {
-      // Hand went still while mid-gesture: count quiet frames, then end it.
-      g.frames.push(vec);
-      g.quiet++;
-      if (g.quiet >= QUIET_FRAMES) endGesture();
+    } else {
+      prevVecRef.current = vec;
     }
 
-    // ----- STATIC PATH: only when NOT mid-gesture and not just after one ------
-    const { label, confidence } = classifierRef.current.predict(vec);
+    // ----- WORDS mode: the trained model runs in handleFrame, nothing here ----
+    if (mode === "words") return;
+
+    // ----- STATIC PATH: Letters mode -> letters only; My signs -> custom only -
+    const allow = mode === "letters" ? isLetter : isCustomStatic;
+    const { label, confidence } = classifierRef.current.predict(vec, allow);
     if (!g.active) setCurrent({ label, confidence });
 
-    // No letters while a word is being signed (the hand is travelling).
-    if (g.active || wordSegRef.current.active || Date.now() < cooldownUntilRef.current) return;
+    if (g.active || Date.now() < cooldownUntilRef.current) return;
 
     const st = stabilityRef.current;
     if (!label || confidence < CONFIDENCE_GATE) {
@@ -289,6 +329,23 @@ export default function App() {
     await deleteMotionSign(label);
   }
 
+  // Ask Claude to turn the recognized signs (+ each sign's candidate words)
+  // into a natural English sentence, fixing wrong picks using context.
+  async function handleAiCleanup() {
+    const slots = wordSlotsRef.current;
+    if (!transcript.trim() && slots.length === 0) return;
+    setAiBusy(true);
+    try {
+      const cleaned = await completeTranscript(transcript, slots);
+      if (cleaned) setTranscript(cleaned + " ");
+      if (autoSpeakRef.current && cleaned) speak(cleaned);
+    } catch (e) {
+      alert("AI clean-up: " + e.message);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
   return (
     <div className="app">
       <header>
@@ -301,6 +358,30 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      <div className="mode-toggle" role="group" aria-label="Recognition mode">
+        <button
+          className={`mode ${mode === "letters" ? "active" : ""}`}
+          onClick={() => setMode("letters")}
+          title="Fingerspelling: recognize A–Z letters"
+        >
+          Letters
+        </button>
+        <button
+          className={`mode ${mode === "words" ? "active" : ""}`}
+          onClick={() => setMode("words")}
+          title="Trained model: recognize common ASL words"
+        >
+          Words
+        </button>
+        <button
+          className={`mode ${mode === "mysigns" ? "active" : ""}`}
+          onClick={() => setMode("mysigns")}
+          title="Only the custom signs you've taught (static + motion)"
+        >
+          My signs
+        </button>
+      </div>
 
       <main className="panels">
         <CameraPanel onVector={handleVector} onFrame={handleFrame} />
@@ -316,8 +397,14 @@ export default function App() {
             commit(word);
             setWordGuesses([]);
           }}
+          onAiCleanup={handleAiCleanup}
+          aiBusy={aiBusy}
           onSpace={() => setTranscript((p) => p + " ")}
-          onClear={() => setTranscript("")}
+          onClear={() => {
+            setTranscript("");
+            wordSlotsRef.current = [];
+            lastWordRef.current = null;
+          }}
           onBackspace={() => setTranscript((p) => p.slice(0, -1))}
         />
       </main>

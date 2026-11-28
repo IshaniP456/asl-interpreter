@@ -97,6 +97,21 @@ export async function deleteSign(label) {
   }
 }
 
+// Turn recognized signs (+ each sign's candidate words) into an English
+// sentence via Claude on the backend. Throws if AI clean-up isn't available.
+export async function completeTranscript(transcript, slots) {
+  const res = await fetch("/api/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ transcript, slots }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || "AI clean-up failed");
+  }
+  return (await res.json()).text;
+}
+
 // --- MOTION signs: [{ label, sequences: [[frame,...], ...] }, ...] ----------
 
 export async function loadMotionSigns() {

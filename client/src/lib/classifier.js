@@ -62,11 +62,16 @@ export class KNNClassifier {
   }
 
   // Returns { label, confidence } where confidence is 0..1.
-  predict(vec) {
+  // `allow` (optional) is a function(label) -> bool to restrict which taught
+  // signs are considered (e.g. only letters, or only custom signs).
+  predict(vec, allow) {
     if (!vec || this.samples.length === 0) return { label: null, confidence: 0 };
 
-    // Distance from this hand to every known sample.
-    const scored = this.samples.map((s) => ({
+    const pool = allow ? this.samples.filter((s) => allow(s.label)) : this.samples;
+    if (pool.length === 0) return { label: null, confidence: 0 };
+
+    // Distance from this hand to every candidate sample.
+    const scored = pool.map((s) => ({
       label: s.label,
       d: distance(vec, s.vec),
     }));

@@ -90,6 +90,41 @@ button to read the whole translation.
 **Camera.** The video panel has a control to turn the camera off, which fully
 releases the webcam.
 
+**Recognition mode.** A toggle at the top switches between `Letters` (A–Z
+fingerspelling), `Words` (the trained word model), and `My signs` (only custom
+taught signs). Only the selected recognizer is active, so they don't interfere.
+
+**AI clean-up.** In `Words` mode, recognized words auto-type into the transcript.
+Clicking `✨ AI clean up` sends the recognized sequence (plus each sign's top
+candidate words) to Claude, which returns a natural English sentence — see below
+to enable it.
+
+---
+
+## Enable AI clean-up (optional)
+
+The `✨ AI clean up` button calls the Claude API from the backend. It is optional:
+if auth isn't configured, the button reports it and everything else still works.
+Auth is per-machine and never committed — each developer sets up their own.
+
+The backend authenticates per request via either:
+
+1. **An `ant` CLI login (no key to manage):**
+   ```bash
+   brew install anthropics/tap/ant   # macOS; see docs for other OSes
+   ant auth login                     # sign in with your own Anthropic account
+   ```
+   Restart the backend afterward. The server shells out to `ant` for a fresh
+   (auto-refreshing) OAuth token, so it won't expire mid-session.
+
+2. **An API key:** create one at console.anthropic.com and start the backend with
+   it:
+   ```bash
+   ANTHROPIC_API_KEY=sk-ant-... npm start
+   ```
+
+Uses `claude-opus-4-8`; each click is one small request billed to your account.
+
 ---
 
 ## Tuning

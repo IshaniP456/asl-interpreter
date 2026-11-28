@@ -17,6 +17,8 @@ export default function TranslationPanel({
   wordModel,        // { words } when the trained word model is reachable, else null
   wordGuesses = [], // [{ word, prob }] for the last word-sized movement
   onPickWord,
+  onAiCleanup,
+  aiBusy,
 }) {
   const confPct = Math.round((current?.confidence || 0) * 100);
 
@@ -62,6 +64,9 @@ export default function TranslationPanel({
       <div className="controls">
         <button onClick={() => speak(transcript)} disabled={!transcript}>
           🔊 Speak
+        </button>
+        <button className="primary" onClick={onAiCleanup} disabled={!transcript || aiBusy}>
+          {aiBusy ? "✨ Cleaning…" : "✨ AI clean up"}
         </button>
         <button onClick={onSpace}>␣ Space</button>
         <button onClick={onBackspace} disabled={!transcript}>⌫ Delete</button>

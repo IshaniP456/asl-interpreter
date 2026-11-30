@@ -11,8 +11,11 @@
 // keeps working with letters, taught signs, and motion signs as before.
 // ---------------------------------------------------------------------------
 
-// Turn one MediaPipe result into a compact frame: { hands: [{handedness, landmarks}] }.
-export function toRawFrame(result) {
+// Turn one MediaPipe result into a compact frame:
+//   { hands: [{handedness, landmarks}], aspect }
+// aspect = camera width / height, so the model can measure movement in equal
+// x/y units (MediaPipe x and y are fractions of width and height).
+export function toRawFrame(result, aspect = 4 / 3) {
   const hands = [];
   const lms = result?.landmarks || [];
   const handed = result?.handedness || result?.handednesses || [];
@@ -22,7 +25,7 @@ export function toRawFrame(result) {
       landmarks: lms[i].map((p) => [p.x, p.y, p.z ?? 0]),
     });
   }
-  return { hands };
+  return { hands, aspect };
 }
 
 // How much the hands moved between two raw frames (mean dot displacement in

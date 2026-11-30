@@ -27,8 +27,8 @@ import threading
 import numpy as np
 from flask import Flask, jsonify, request
 
-from common import normalize_hand, FEATURE_DIM, FEATS_PER_HAND, NUM_HAND_LMS
-from infer import load_model, model_dir, predict
+from common import NUM_HAND_LMS
+from infer import load_model, model_dir, predict_raw
 
 PORT = int(os.environ.get("ASL_API_PORT", 5002))
 MAX_FRAMES = 300            # ~10 s at 30 fps; anything longer is not one sign
@@ -39,31 +39,58 @@ MODEL_DIR = str(model_dir())
 LOCK = threading.Lock()     # one prediction at a time (keeps MPS/torch happy)
 
 
-def frame_to_vec(frame):
-    """One browser frame -> (126,) vector, or None if it has no usable hand."""
-    vec = np.zeros(FEATURE_DIM, dtype=np.float32)
-    seen = False
-    for hand in (frame or {}).get("hands", [])[:2]:
-        lms = hand.get("landmarks")
-        if not isinstance(lms, list) or len(lms) != NUM_HAND_LMS:
-            continue
-        arr = np.asarray(lms, dtype=np.float32)
-        if arr.shape != (NUM_HAND_LMS, 3) or not np.isfinite(arr).all():
-            continue
-        slot = 0 if hand.get("handedness") == "Left" else 1
-        vec[slot * FEATS_PER_HAND:(slot + 1) * FEATS_PER_HAND] = normalize_hand(arr)
-        seen = True
-    return vec if seen else None
+def frames_to_raw(frames):
+    """Browser frames -> raw landmarks (T, 2, 21, 3) + visibility (T, 2).
+    Frames with no usable hand are dropped (same rule as training)."""
+    lms, present = [], []
+    for frame in frames[:MAX_FRAMES]:
+        f = np.zeros((2, NUM_HAND_LMS, 3), np.float32)
+        p = np.zeros(2, bool)
+        for hand in (frame or {}).get("hands", [])[:2]:
+            pts = hand.get("landmarks")
+            if not isinstance(pts, list) or len(pts) != NUM_HAND_LMS:
+                continue
+            arr = np.asarray(pts, dtype=np.float32)
+            if arr.shape != (NUM_HAND_LMS, 3) or not np.isfinite(arr).all():
+                continue
+            slot = 0 if hand.get("handedness") == "Left" else 1
+            f[slot], p[slot] = arr, True
+        if p.any():
+            lms.append(f)
+            present.append(p)
+    return (np.asarray(lms, np.float32).reshape(-1, 2, NUM_HAND_LMS, 3),
+            np.asarray(present, bool).reshape(-1, 2))
 
 
-def frames_to_seq(frames):
-    vecs = [v for v in (frame_to_vec(f) for f in frames[:MAX_FRAMES]) if v is not None]
-    return np.asarray(vecs, dtype=np.float32).reshape(-1, FEATURE_DIM)
+def frame_aspect(frames, default=4 / 3):
+    """Camera width / height, sent by the browser (needed for v2 movement features)."""
+    for f in frames:
+        a = (f or {}).get("aspect")
+        if isinstance(a, (int, float)) and 0.3 < a < 4:
+            return float(a)
+    return default
+
+
+# Optional: save every live attempt (landmarks only, no video) so live accuracy
+# can be measured and the model improved on real webcam data.
+#   ASL_CAPTURE_DIR=../data/live python api.py
+CAPTURE_DIR = os.environ.get("ASL_CAPTURE_DIR")
+
+
+def capture(frames, guesses):
+    if not CAPTURE_DIR:
+        return
+    import json, time
+    os.makedirs(CAPTURE_DIR, exist_ok=True)
+    with open(os.path.join(CAPTURE_DIR, "attempts.jsonl"), "a") as f:
+        f.write(json.dumps({"t": time.time(), "frames": frames,
+                            "guesses": [[w, round(p, 4)] for w, p in guesses]}) + "\n")
 
 
 @app.get("/health")
 def health():
-    return jsonify(ok=True, words=len(LABELS), labels=LABELS, model=MODEL_DIR)
+    return jsonify(ok=True, words=len(LABELS), labels=LABELS, model=MODEL_DIR,
+                   features=getattr(MODEL, "features", "v1"), capturing=bool(CAPTURE_DIR))
 
 
 @app.post("/predict")
@@ -73,13 +100,14 @@ def predict_route():
     if not isinstance(frames, list):
         return jsonify(error="body must be {frames: [...]}"), 400
     topk = max(1, min(int(body.get("topk", 5)), len(LABELS)))
-    seq = frames_to_seq(frames)
-    if len(seq) < 2:
-        return jsonify(guesses=[], frames_used=len(seq))
+    lms, present = frames_to_raw(frames)
+    if len(lms) < 2:
+        return jsonify(guesses=[], frames_used=len(lms))
     with LOCK:
-        guesses = predict(MODEL, LABELS, DEV, seq, topk=topk)
+        guesses = predict_raw(MODEL, LABELS, DEV, lms, present, frame_aspect(frames), topk=topk)
+    capture(frames, guesses)
     return jsonify(guesses=[{"word": w, "prob": round(p, 4)} for w, p in guesses],
-                   frames_used=len(seq))
+                   frames_used=len(lms))
 
 
 if __name__ == "__main__":

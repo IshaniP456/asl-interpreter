@@ -57,7 +57,9 @@ export default function CameraPanel({ onVector, onFrame }) {
 
       // Raw two-hand frame for the word model (sent before onVector so App
       // can pair this frame with the fingerprint that follows).
-      onFrameRef.current?.(toRawFrame(result));
+      const aspect = video.videoWidth && video.videoHeight
+        ? video.videoWidth / video.videoHeight : 4 / 3;
+      onFrameRef.current?.(toRawFrame(result, aspect));
 
       if (result.landmarks && result.landmarks.length > 0) {
         for (const hand of result.landmarks) {

@@ -29,11 +29,13 @@ import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
 
-from common import resample_sequence, FEATURE_DIM, FEATS_PER_HAND, SEQ_LEN
+from common import (resample_sequence, FEATURE_DIM, FEATS_PER_HAND, SEQ_LEN,
+                    FEATURE_DIM_V2, build_features)
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
-INDEX = DATA / "dataset_index.json"
+INDEX = DATA / "dataset_index.json"          # v1: pre-normalized clips
+RAW_INDEX = DATA / "raw_index.json"          # v2: raw landmarks (extract_raw.py)
 MODELS = ROOT / "models"
 
 
@@ -126,6 +128,73 @@ class ClipDataset(Dataset):
         return torch.from_numpy(seq), self.label_to_idx[e["gloss"]]
 
 
+# --- v2: raw landmarks -> augment the scene -> shape + movement features -----
+
+def load_raw(path):
+    d = np.load(path)
+    pts = d["lms"].astype(np.float32)
+    pts[..., 0] *= float(d["aspect"])          # x in the same units as y
+    return pts, d["present"].astype(bool)
+
+
+def augment_raw(pts, present, mirror_p=0.0):
+    """Perturb raw landmarks the way another signer / camera would."""
+    n = len(pts)
+    if n >= 4:                                  # timing: crop + speed change
+        keep = int(n * np.random.uniform(0.8, 1.0))
+        start = np.random.randint(0, n - keep + 1)
+        new_len = max(2, int(keep * np.random.uniform(0.8, 1.2)))
+        idx = np.round(np.linspace(start, start + keep - 1, new_len)).astype(int)
+        pts, present = pts[idx], present[idx]
+    pts = pts.copy()
+    xy = pts[..., :2]
+    centre = xy[present].reshape(-1, 2).mean(0) if present.any() else np.zeros(2)
+    a = np.random.uniform(-0.2, 0.2)            # about +/-11 degrees
+    rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]], np.float32)
+    xy = (xy - centre) @ rot.T * np.random.uniform(0.9, 1.1) + centre
+    xy += np.random.normal(0, 0.002, xy.shape).astype(np.float32)
+    pts[..., :2] = xy
+    if mirror_p and np.random.rand() < mirror_p:    # left-handed signer
+        pts[..., 0] *= -1
+        pts, present = pts[:, ::-1].copy(), present[:, ::-1].copy()
+    return pts, present
+
+
+class RawClipDataset(Dataset):
+    def __init__(self, items, label_to_idx, augment=False, mirror_p=0.0):
+        self.items, self.label_to_idx = items, label_to_idx
+        self.augment, self.mirror_p = augment, mirror_p
+        self.cache = {}
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, i):
+        e = self.items[i]
+        if e["npz"] not in self.cache:
+            self.cache[e["npz"]] = load_raw(ROOT / e["npz"])
+        pts, present = self.cache[e["npz"]]
+        if self.augment:
+            pts, present = augment_raw(pts, present, self.mirror_p)
+        feats = resample_sequence_any(build_features(pts, present, aspect=1.0), SEQ_LEN)
+        return torch.from_numpy(feats), self.label_to_idx[e["gloss"]]
+
+
+def resample_sequence_any(seq, length=SEQ_LEN):
+    """resample_sequence for any feature width."""
+    seq = np.asarray(seq, dtype=np.float32)
+    n = len(seq)
+    if n == length:
+        return seq
+    if n == 0:
+        return np.zeros((length, seq.shape[1] if seq.ndim == 2 else FEATURE_DIM_V2), np.float32)
+    idx = np.linspace(0, n - 1, length)
+    lo = np.floor(idx).astype(int)
+    hi = np.minimum(lo + 1, n - 1)
+    frac = (idx - lo)[:, None]
+    return (seq[lo] * (1 - frac) + seq[hi] * frac).astype(np.float32)
+
+
 class GRUClassifier(nn.Module):
     def __init__(self, feat_dim, n_classes, hidden=128, layers=2, dropout=0.3):
         super().__init__()
@@ -202,11 +271,13 @@ def main():
     ap.add_argument("--mirror-p", type=float, default=0.0,
                     help="chance of a left/right mirror augmentation (helps left-handed signers)")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--features", choices=["v1", "v2"], default="v1",
+                    help="v1 = hand shape only; v2 = shape + movement (needs extract_raw.py)")
     ap.add_argument("--out", type=str, default=str(MODELS), help="output folder")
     args = ap.parse_args()
     seed_everything(args.seed)
 
-    index = json.loads(INDEX.read_text())
+    index = json.loads((RAW_INDEX if args.features == "v2" else INDEX).read_text())
     items = select_items(index, args.glosses, args.top_n, args.min_clips)
     glosses = sorted({e["gloss"] for e in items})
     label_to_idx = {g: i for i, g in enumerate(glosses)}
@@ -217,12 +288,14 @@ def main():
     dev = device()
     print(f"device: {dev}")
 
-    train_dl = DataLoader(ClipDataset(train_items, label_to_idx, True, args.mirror_p),
+    DS = RawClipDataset if args.features == "v2" else ClipDataset
+    feat_dim = FEATURE_DIM_V2 if args.features == "v2" else FEATURE_DIM
+    train_dl = DataLoader(DS(train_items, label_to_idx, True, args.mirror_p),
                           batch_size=args.batch_size, shuffle=True)
-    val_dl = DataLoader(ClipDataset(val_items, label_to_idx), batch_size=args.batch_size)
-    test_dl = DataLoader(ClipDataset(test_items, label_to_idx), batch_size=args.batch_size)
+    val_dl = DataLoader(DS(val_items, label_to_idx), batch_size=args.batch_size)
+    test_dl = DataLoader(DS(test_items, label_to_idx), batch_size=args.batch_size)
 
-    model = GRUClassifier(FEATURE_DIM, len(glosses), args.hidden, args.layers, args.dropout).to(dev)
+    model = GRUClassifier(feat_dim, len(glosses), args.hidden, args.layers, args.dropout).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-3)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
     loss_fn = nn.CrossEntropyLoss(label_smoothing=0.1)
@@ -259,7 +332,7 @@ def main():
 
     (out / "labels.json").write_text(json.dumps(glosses, indent=2))
     (out / "config.json").write_text(json.dumps({
-        "feature_dim": FEATURE_DIM, "seq_len": SEQ_LEN,
+        "feature_dim": feat_dim, "seq_len": SEQ_LEN, "features": args.features,
         "hidden": args.hidden, "layers": args.layers, "classes": len(glosses),
     }, indent=2))
     metrics = {

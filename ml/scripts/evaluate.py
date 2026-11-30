@@ -22,11 +22,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from common import resample_sequence, SEQ_LEN
-from train import GRUClassifier, device
+from common import SEQ_LEN, build_features
+from train import GRUClassifier, device, resample_sequence_any, load_raw
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "data" / "dataset_index.json"
+RAW_INDEX = ROOT / "data" / "raw_index.json"
 
 
 def load(models_dir, dev):
@@ -35,6 +36,7 @@ def load(models_dir, dev):
     model = GRUClassifier(cfg["feature_dim"], cfg["classes"], cfg["hidden"], cfg["layers"]).to(dev)
     model.load_state_dict(torch.load(models_dir / "model.pt", map_location=dev))
     model.eval()
+    model.features = cfg.get("features", "v1")
     return model, labels
 
 
@@ -52,7 +54,8 @@ def main():
     known = set(labels)
     idx = {g: i for i, g in enumerate(labels)}
 
-    index = json.loads(INDEX.read_text())
+    v2 = model.features == "v2"
+    index = json.loads((RAW_INDEX if v2 else INDEX).read_text())
     items = [e for e in index if e["gloss"] in known and e["split"] in args.split]
     if not items:
         raise SystemExit(f"No clips for split(s) {args.split} among this model's words.")
@@ -61,7 +64,11 @@ def main():
     confusions = Counter()
     with torch.no_grad():
         for e in items:
-            seq = resample_sequence(np.load(ROOT / e["npy"]), SEQ_LEN)
+            if v2:
+                pts, present = load_raw(ROOT / e["npz"])
+                seq = resample_sequence_any(build_features(pts, present, aspect=1.0), SEQ_LEN)
+            else:
+                seq = resample_sequence_any(np.load(ROOT / e["npy"]), SEQ_LEN)
             logits = model(torch.from_numpy(seq).unsqueeze(0).to(dev))[0]
             top = logits.topk(min(5, len(labels))).indices.cpu().tolist()
             w = per_word[e["gloss"]]

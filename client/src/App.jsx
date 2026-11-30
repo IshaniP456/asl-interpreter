@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import CameraPanel from "./components/CameraPanel.jsx";
 import TranslationPanel from "./components/TranslationPanel.jsx";
+import LearnPanel from "./components/LearnPanel.jsx";
 import TrainModal from "./components/TrainModal.jsx";
 import VideoTrainModal from "./components/VideoTrainModal.jsx";
 import MotionTrainModal from "./components/MotionTrainModal.jsx";
@@ -91,6 +92,43 @@ export default function App() {
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
+  // Learn mode: the sign the learner should make, and the last recognized attempt.
+  const learnTargetRef = useRef(null);                 // { label, kind } or null
+  const [learnAttempt, setLearnAttempt] = useState(null); // { id, label, guesses }
+  const attemptIdRef = useRef(0);
+
+  // Which recognizer runs right now. In Learn mode it follows the target's kind
+  // (letters -> KNN letters, words -> trained model, mysigns -> taught signs).
+  function activeKind() {
+    return modeRef.current === "learn" ? learnTargetRef.current?.kind || null : modeRef.current;
+  }
+
+  function resetRecognizers() {
+    gestureRef.current = { active: false, frames: [], quiet: 0 };
+    wordSegRef.current = { active: false, frames: [], quiet: 0 };
+    stabilityRef.current = { label: null, count: 0, committed: null };
+    prevVecRef.current = null;
+    prevRawRef.current = null;
+    lastWordRef.current = null;
+  }
+
+  // Recognized sign -> typed into the transcript, or judged in Learn mode.
+  function deliver(label, guesses = null) {
+    if (modeRef.current === "learn") {
+      attemptIdRef.current += 1;
+      setLearnAttempt({ id: attemptIdRef.current, label, guesses });
+      return;
+    }
+    commit(label);
+  }
+
+  function handleLearnTarget(target) {
+    learnTargetRef.current = target;
+    resetRecognizers();
+    setCurrent({ label: null, confidence: 0 });
+    setWordGuesses([]);
+  }
+
   // Switching mode clears any half-finished gesture/guess so nothing stale fires.
   useEffect(() => {
     gestureRef.current = { active: false, frames: [], quiet: 0 };
@@ -161,7 +199,7 @@ export default function App() {
 
     const { label, confidence } = motionClassifierRef.current.predict(frames);
     if (label && confidence >= MOTION_CONFIDENCE) {
-      commit(label);
+      deliver(label);
       lastMotionCommitRef.current = Date.now();
       cooldownUntilRef.current = Date.now() + MOTION_COOLDOWN_MS; // hush static
     }
@@ -188,6 +226,10 @@ export default function App() {
     setWordGuesses(guesses);
 
     const top = guesses[0];
+    if (modeRef.current === "learn") {   // every attempt counts in Learn mode
+      deliver(top.word, guesses);
+      return;
+    }
     // Don't type the same word twice in a row (kills "apple apple apple...").
     if (top.word === lastWordRef.current) return;
     lastWordRef.current = top.word;
@@ -198,7 +240,7 @@ export default function App() {
 
   // Called every frame by CameraPanel (before handleVector) with raw hands.
   function handleFrame(frame) {
-    if (modeRef.current !== "words") return;   // word model only runs in Words mode
+    if (activeKind() !== "words") return;   // word model only runs for word signs
     const w = wordSegRef.current;
     const prev = prevRawRef.current;
     prevRawRef.current = frame.hands.length ? frame : null;
@@ -228,8 +270,9 @@ export default function App() {
 
   // Called ~30x/second by CameraPanel with the latest hand fingerprint.
   function handleVector(vec) {
-    const mode = modeRef.current;
+    const mode = activeKind();
     latestVecRef.current = vec;
+    if (!mode) return;   // Learn mode with no target yet: just watch
     const g = gestureRef.current;
 
     if (!vec) {
@@ -285,7 +328,7 @@ export default function App() {
       st.count = 1;
     }
     if (st.count >= STABLE_FRAMES && label !== st.committed) {
-      commit(label);
+      deliver(label);
       st.committed = label;
     }
   }
@@ -381,32 +424,48 @@ export default function App() {
         >
           My signs
         </button>
+        <button
+          className={`mode ${mode === "learn" ? "active" : ""}`}
+          onClick={() => setMode("learn")}
+          title="Practice signs and get feedback"
+        >
+          🎓 Learn
+        </button>
       </div>
 
       <main className="panels">
         <CameraPanel onVector={handleVector} onFrame={handleFrame} />
-        <TranslationPanel
-          current={current}
-          transcript={transcript}
-          autoSpeak={autoSpeak}
-          setAutoSpeak={setAutoSpeak}
-          knownLabels={[...knownLabels, ...motionLabels]}
-          wordModel={wordModel}
-          wordGuesses={wordGuesses}
-          onPickWord={(word) => {
-            commit(word);
-            setWordGuesses([]);
-          }}
-          onAiCleanup={handleAiCleanup}
-          aiBusy={aiBusy}
-          onSpace={() => setTranscript((p) => p + " ")}
-          onClear={() => {
-            setTranscript("");
-            wordSlotsRef.current = [];
-            lastWordRef.current = null;
-          }}
-          onBackspace={() => setTranscript((p) => p.slice(0, -1))}
-        />
+        {mode === "learn" ? (
+          <LearnPanel
+            attempt={learnAttempt}
+            onTargetChange={handleLearnTarget}
+            wordModel={wordModel}
+            mySigns={[...knownLabels.filter(isCustomStatic), ...motionLabels]}
+          />
+        ) : (
+          <TranslationPanel
+            current={current}
+            transcript={transcript}
+            autoSpeak={autoSpeak}
+            setAutoSpeak={setAutoSpeak}
+            knownLabels={[...knownLabels, ...motionLabels]}
+            wordModel={wordModel}
+            wordGuesses={wordGuesses}
+            onPickWord={(word) => {
+              commit(word);
+              setWordGuesses([]);
+            }}
+            onAiCleanup={handleAiCleanup}
+            aiBusy={aiBusy}
+            onSpace={() => setTranscript((p) => p + " ")}
+            onClear={() => {
+              setTranscript("");
+              wordSlotsRef.current = [];
+              lastWordRef.current = null;
+            }}
+            onBackspace={() => setTranscript((p) => p.slice(0, -1))}
+          />
+        )}
       </main>
 
       {showTrainer && (

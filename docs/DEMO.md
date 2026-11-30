@@ -12,31 +12,30 @@ script, a backup video plan, and what to do if something goes wrong.
 ## 1. Demo sign list
 
 ### Words (trained model, 100-word vocabulary)
-Ranked by accuracy on held-out WLASL clips (val + test). Distinct movements
-were preferred, so the model is unlikely to mix them up with each other.
+Ranked by accuracy on held-out WLASL clips (val + test) for the current model
+(v2: hand shape + movement). Distinct movements were preferred, so the model is
+unlikely to mix them up with each other.
 
 | # | Word | Dataset top-1 | Dataset top-5 | Live (3/3)? |
 |---|---|---|---|---|
 | 1 | help | 100% (5 clips) | 100% | ☐ |
-| 2 | who | 100% (5) | 100% | ☐ |
-| 3 | yes | 100% (5) | 100% | ☐ |
-| 4 | no | 80% (5) | 100% | ☐ |
-| 5 | dog | 100% (4) | 100% | ☐ |
-| 6 | apple | 100% (4) | 100% | ☐ |
-| 7 | candy | 80% (5) | 100% | ☐ |
-| 8 | basketball | 100% (4) | 100% | ☐ |
-| 9 | bowling | 100% (4) | 100% | ☐ |
-| 10 | accident | 100% (4) | 100% | ☐ |
-| 11 | pull | 100% (4) | 100% | ☐ |
-| 12 | laugh | 80% (5) | 100% | ☐ |
-| 13 | cousin | 80% (5) | 100% | ☐ |
-| 14 | but | 80% (5) | 100% | ☐ |
-| 15 | fish | 75% (4) | 100% | ☐ |
+| 2 | who | 80% (5 clips) | 100% | ☐ |
+| 3 | yes | 80% (5 clips) | 100% | ☐ |
+| 4 | no | 80% (5 clips) | 80% | ☐ |
+| 5 | apple | 100% (4 clips) | 100% | ☐ |
+| 6 | computer | 86% (7 clips) | 100% | ☐ |
+| 7 | how | 100% (4 clips) | 100% | ☐ |
+| 8 | basketball | 100% (4 clips) | 100% | ☐ |
+| 9 | accident | 100% (4 clips) | 100% | ☐ |
+| 10 | pull | 100% (4 clips) | 100% | ☐ |
+| 11 | cousin | 100% (5 clips) | 100% | ☐ |
+| 12 | fish | 100% (4 clips) | 100% | ☐ |
+| 13 | bird | 100% (4 clips) | 100% | ☐ |
+| 14 | year | 100% (5 clips) | 100% | ☐ |
+| 15 | tall | 100% (4 clips) | 100% | ☐ |
 
-**Backups** (if any above fail live): language, meet, shirt, room, bird, tall,
-change, year.
-**Avoid on stage:** finish (confused with color), now (with graduate), hot
-(with before), deaf (with corn).
+**Backups** (if any above fail live): dog, laugh, but, room, son, brown, dark, like, change.
+**Avoid on stage:** candy (often confused), finish, now, hot, deaf.
 
 ### Letters (built-in alphabet)
 - **Use:** A, B, C, D, E, G, H, L, O, P, Q, U, V, W, X, Y (90-100% on new people)

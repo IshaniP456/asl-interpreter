@@ -65,7 +65,8 @@ cd ml
 python3.11 -m venv venv && venv/bin/python -m pip install -r requirements.txt   # first time
 venv/bin/python scripts/api.py   # http://localhost:5002
 ```
-Uses `ml/release/wlasl100` by default; `ASL_MODEL_DIR=release/wlasl300` for 300 words.
+Uses `ml/release/wlasl100` (v2) by default; `ASL_MODEL_DIR=release/wlasl300` for 300 words,
+`ASL_MODEL_DIR=release/wlasl100_v1` for the older shape-only model.
 
 Open http://localhost:5173 and allow camera access. The translation panel shows
 "Word model: 100 words" with a green dot when the word model is reachable.
@@ -167,9 +168,9 @@ for training).
 
 | Vocabulary | Top-1 | Top-5 | Random guess |
 |---|---|---|---|
-| **100 words** (shipped in the app) | **59.9%** | **80.8%** | 1% |
-| 300 words | 50.7% | 76.5% | 0.3% |
-| 2,000 words | 24.3% | 54.1% | 0.05% |
+| **100 words** (shipped in the app) | **65.0%** | **82.5%** | 1% |
+| 300 words | 56.3% | 78.6% | 0.3% |
+| 2,000 words (shape-only model) | 24.3% | 54.1% | 0.05% |
 
 *Top-5* = the correct word is among the five suggestions the app shows. For
 2,000 words this is in line with the original WLASL paper's pose-based baseline
@@ -179,7 +180,8 @@ for training).
 |---|---|---|
 | First baseline (YouTube links, ~4 training clips per word) | 39.1% | 67.3% |
 | + Hugging Face data (no dead links, ~9 clips per word) | 52.5% | 74.0% |
-| + bigger model and left/right mirror augmentation | **59.9%** | **80.8%** |
+| + bigger model and left/right mirror augmentation | 59.9% | 80.8% |
+| + **movement features** (where the hands travel, not just their shape) | **65.0%** | **82.5%** |
 
 ### Alphabet (A-Z)
 Built from ASL-HG (36,000 photos of 10 people). Tested on two people whose

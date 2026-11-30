@@ -4,11 +4,11 @@
   "train": 2138,
   "val": 516,
   "test": 426,
-  "best_epoch": 123,
-  "val_top1": 0.49224806201550386,
-  "val_top5": 0.7810077519379846,
-  "test_top1": 0.5070422535211268,
-  "test_top5": 0.7652582159624414,
+  "best_epoch": 101,
+  "val_top1": 0.5755813953488372,
+  "val_top5": 0.8062015503875969,
+  "test_top1": 0.5633802816901409,
+  "test_top5": 0.7863849765258216,
   "args": {
     "epochs": 150,
     "batch_size": 32,
@@ -21,6 +21,7 @@
     "min_clips": 1,
     "mirror_p": 0.5,
     "seed": 0,
-    "out": "../models_best_w300"
+    "features": "v2",
+    "out": "../models_v2_w300"
   }
 }

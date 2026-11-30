@@ -33,8 +33,8 @@ export const LETTER_HINTS = {
 export const RELIABLE_LETTERS = Object.keys(LETTER_HINTS);
 
 export const RELIABLE_WORDS = [
-  "help", "who", "yes", "no", "dog", "apple", "candy", "basketball",
-  "bowling", "accident", "pull", "laugh", "cousin", "but", "fish",
+  "help", "who", "yes", "no", "apple", "computer", "how", "basketball",
+  "accident", "pull", "cousin", "fish", "bird", "year", "tall",
 ];
 
 // A public ASL video dictionary page for a word (opened in a new tab).

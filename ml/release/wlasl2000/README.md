@@ -1,6 +1,7 @@
 # WLASL-2000 word model (release, stretch goal)
 
-Same model type, input contract and usage as `../wlasl100/README.md`, trained on
+Same model type as `../wlasl100_v1/README.md` (v1: hand shape only; the API
+handles both versions), trained on
 all 1,992 WLASL words available on Hugging Face (12,153 clips, a median of 6 per
 word). Load it with `ASL_MODEL_DIR=ml/release/wlasl2000`.
 

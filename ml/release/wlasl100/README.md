@@ -1,52 +1,43 @@
-# WLASL-100 word model (release)
+# WLASL-100 word model, v2 (release, default)
 
-A trained sign-word classifier for the app's integration (Job 2). It
-recognizes 100 common ASL words from a sequence of two-hand landmarks.
+Recognizes 100 common ASL words from two-hand landmark sequences. This is the
+model the app uses (`ml/scripts/api.py` loads it by default).
 
 ## Files
 | file | what it is |
 |---|---|
 | `model.pt` | PyTorch weights (`GRUClassifier` in `ml/scripts/train.py`) |
 | `labels.json` | the 100 words, in output order |
-| `config.json` | `feature_dim` 126, `seq_len` 32, `hidden` 256, `layers` 2, `classes` 100 |
+| `config.json` | `features: v2`, `feature_dim` 134, `seq_len` 32, `hidden` 256, `layers` 2 |
 | `metrics.json` | training settings and val/test scores |
 | `report.md` | per-word accuracy and most common confusions |
 
-## Accuracy (WLASL test split, signers' clips never used in training)
-- **Top-1: 59.9%** (random guessing: 1%)
-- **Top-5: 80.8%**, which meets our agreed bar (top-5 >= 80%)
-- 69 of the 98 scored words have top-5 >= 80% (see `report.md`)
-- Not yet measured on a live webcam. Pick demo words from live testing.
+## Accuracy (WLASL test split)
+| | Top-1 | Top-5 |
+|---|---|---|
+| **v2 (this model): shape + movement** | **65.0%** | **82.5%** |
+| v1 (`../wlasl100_v1`): shape only | 59.9% | 80.8% |
 
-Data: WLASL via the Voxel51 Hugging Face mirror (academic / non-commercial use
-only, C-UDA). Settings: `--top-n 100 --epochs 150 --hidden 256 --mirror-p 0.5 --dropout 0.4`.
+A second training run with a different seed scored 64.4% / 83.6%, so the gain is
+not luck. Live webcam accuracy is still to be measured.
 
-## How to call it (Python)
-```python
-from infer import load_model, predict      # ml/scripts/
-model, labels, dev = load_model()           # loads this folder by default
-guesses = predict(model, labels, dev, seq, topk=5)   # [(word, prob), ...]
+## What v2 adds
+v1 described each frame only by hand **shape** (each hand centred on its own
+wrist), which erases **where the hands move**. v2 keeps the shape and adds, per
+frame: each wrist's path (relative to its average position, divided by hand
+size), the right wrist relative to the left, and which hands are visible.
+134 numbers per frame (`common.build_features`).
+
+## Input contract
+The API builds the features from raw MediaPipe output, so the browser sends,
+per frame with at least one hand:
+```json
+{"aspect": 1.333, "hands": [{"handedness": "Left", "landmarks": [[x, y, z], ... 21]}]}
 ```
-`load_model()` uses, in order: an explicit path argument, `$ASL_MODEL_DIR`,
-a locally trained `ml/models/`, then this folder.
+- `handedness` exactly as MediaPipe reports it, on the **un-mirrored** frame
+- `aspect` = camera width / height (x and y are fractions of width and height)
+- MediaPipe set to track **2 hands**
 
-## Input contract (must match training exactly)
-`seq` is a `(T, 126)` float array, one row per video frame **in which at least
-one hand was detected** (skip hand-less frames). `T` can be any length >= 2;
-`predict` resamples to 32 frames. Use about 1-2 seconds of signing.
-
-Each row = two hands x 21 landmarks x (x, y, z):
-- **slot 0 (numbers 0-62) = the hand MediaPipe labels "Left"**, slot 1 (63-125) = "Right"
-- a missing hand = 63 zeros
-- each hand normalized with `common.normalize_hand`: subtract the wrist, divide
-  by the farthest landmark's distance from the wrist
-- run MediaPipe on the **un-mirrored** camera frame (mirror only the display)
-- MediaPipe must track **2 hands** (`numHands: 2`); the app currently uses 1
-
-Easiest way to guarantee this: send the raw 21x3 landmarks plus each hand's
-"Left"/"Right" label from the browser, and build the vector in Python with
-`infer.result_to_vec`-style code / `common.normalize_hand`.
-
-## Bigger vocabularies
-Also trained (not shipped yet): 300 words (top-5 ~70%), 1,000 words (~61%),
-2,000 words (~52%). Retrain any size with `train.py --top-n N`.
+Settings: `train.py --features v2 --top-n 100 --epochs 150 --hidden 256 --mirror-p 0.5 --dropout 0.4`
+(raw data from `extract_raw.py`). Data: WLASL via the Voxel51 Hugging Face
+mirror (academic / non-commercial use only, C-UDA).

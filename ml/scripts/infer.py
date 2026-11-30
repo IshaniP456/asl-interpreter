@@ -19,13 +19,14 @@ RELEASE = ROOT / "release" / "wlasl100"     # the shipped model (committed)
 
 
 def model_dir(path=None):
-    """Which model to load: an explicit path, else $ASL_MODEL_DIR, else a model
-    you trained locally in ml/models, else the shipped ml/release/wlasl100."""
+    """Which model to load: an explicit path, else $ASL_MODEL_DIR, else the
+    shipped ml/release/wlasl100. (To try a model you trained yourself:
+    ASL_MODEL_DIR=ml/models.)"""
     if path:
         return Path(path)
     if os.environ.get("ASL_MODEL_DIR"):
         return Path(os.environ["ASL_MODEL_DIR"])
-    return MODELS if (MODELS / "model.pt").exists() else RELEASE
+    return RELEASE
 
 
 def load_model(path=None):
